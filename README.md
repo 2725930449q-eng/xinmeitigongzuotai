@@ -5,9 +5,9 @@
 ## 目录
 
 ```text
-windows/           Windows 版（当前主力使用）
-mac/               macOS 版（独立适配版本）
-版本日志.md         每次保存版本的记录
+windows/           Windows 版
+mac/               macOS 版
+版本日志.md         每次版本的变更记录
 ```
 
 ## 两版的区别
@@ -15,24 +15,41 @@ mac/               macOS 版（独立适配版本）
 ```text
 业务代码完全一致
 差异只有 3 处平台适配：
-  windows：Chrome 残留进程用 powershell 清理
-  mac    ：Chrome 残留进程用 pkill 清理
-  windows：Python 路径 venv/Scripts/python.exe
-  mac    ：Python 路径 venv/bin/python3
+  Chrome 残留进程清理   Windows 用 powershell，macOS 用 pkill
+  Python 路径           Windows 用 venv/Scripts/python.exe，macOS 用 venv/bin/python3
 ```
 
-## Windows 版启动
+## 部署到新电脑
+
+### Windows
 
 ```text
-双击 良策新媒体工作台 快捷方式，或运行 scripts\open-or-start.cmd
+1. git clone https://github.com/2725930449q-eng/xinmeitigongzuotai.git
+2. 进入 windows 目录，双击「一键安装.cmd」
+3. 按提示输入 PostgreSQL 密码（脚本会自动建库、装依赖、构建、建表）
+4. 双击「启动工作台.cmd」
 ```
 
-## Mac 版启动
+### macOS
 
 ```bash
-cd mac
-bash scripts-mac/setup.sh      # 首次
-bash scripts-mac/start-all.sh  # 日常
+git clone https://github.com/2725930449q-eng/xinmeitigongzuotai.git ~/apps/liangce-workbench
+cd ~/apps/liangce-workbench/mac
+bash scripts-mac/setup.sh                    # 首次安装
+bash scripts-mac/start-all.sh                # 启动
+bash scripts-mac/create-desktop-shortcut.sh  # 生成带良策图标的桌面启动器
+```
+
+详细步骤（给 AI 工具执行）见 `MAC-部署给AI.md`。
+
+## 版本升级
+
+```text
+侧栏底部显示当前版本
+有新版时变成「vX.Y.Z 可更新」→ 点开 → 升级
+升级自动：备份数据库 → 拉代码 → 构建 → 迁移 → 重启
+失败自动回滚，旧版本继续可用
+升级只换代码，不影响本机数据
 ```
 
 ## 仓库里不放的东西
@@ -46,16 +63,4 @@ logs/                  运行日志
 *.dump                 数据库备份（含客户数据）
 ```
 
-这些只在本地，靠 `版本归档/` 里的快照备份。
-
-## 版本管理
-
-本地快照脚本在 Windows 版里：
-
-```text
-保存版本.cmd      生成快照（源码 + 数据库）
-查看版本.cmd      查看所有快照
-tools\版本-恢复.ps1 -Version v001
-```
-
-GitHub 上这份仓库保存的是**源码历史**，数据库和登录态不进 Git。
+代码在 GitHub，数据在本机，每台电脑各自独立。
