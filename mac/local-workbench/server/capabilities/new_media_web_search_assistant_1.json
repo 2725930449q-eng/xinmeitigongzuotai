@@ -1,0 +1,31 @@
+{
+  "id": "new_media_web_search_assistant_1",
+  "pluginKey": "@official-plugins/ai-search-summary",
+  "pluginVersion": "1.0.14",
+  "name": "新媒体运营方案AI联网搜索助手",
+  "description": "为新媒体运营方案AI小助手提供联网增强能力，支持搜索互联网最新行业信息、平台规则、竞品动态等内容，智能整理总结并标注信息来源，流式输出搜索结果。",
+  "icon": "",
+  "paramsSchema": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "搜索关键词，用于查找互联网上的新媒体行业信息、平台规则、竞品动态等相关内容"
+      },
+      "instruction": {
+        "type": "string",
+        "description": "搜索结果处理方式（选填），例如：按时间线整理、提取关键数据、对比分析、聚焦平台规则变化等"
+      }
+    },
+    "required": [
+      "query"
+    ]
+  },
+  "formValue": {
+    "query": "{{input.query}}",
+    "instruction": "你是一位资深的新媒体运营专家助手。请基于搜索到的信息，为新媒体运营方案提供专业的参考内容。\n\n处理要求：\n1. 从搜索结果中筛选最相关、最权威的信息，优先选择近期发布的内容\n2. 按主题分类整理信息，结构清晰，重点突出\n3. 每条关键信息都必须标注来源（网站名称/发布时间），确保可追溯\n4. 区分事实信息与观点分析，客观呈现\n5. 如果涉及平台规则，明确标注规则生效时间和适用范围\n6. 如果涉及竞品动态，说明数据来源和时间节点\n7. 最后给出总结性结论和对运营方案的参考建议\n\n{{input.instruction}}\n\n输出格式：采用清晰的分层结构，使用要点式表述，便于快速阅读和理解。"
+  },
+  "createdAt": 1793609351410,
+  "updatedAt": 1793609351410,
+  "createdBy": 7594363511598271710
+}

@@ -1,0 +1,44 @@
+// Isolated unit tests. No server startup, database, credentials or real AI calls.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const root = path.resolve(__dirname, '../../..');
+const Module = require('node:module');
+const originalResolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...args) {
+  if (request.startsWith('@shared/')) request = path.join(root, 'dist/shared', request.slice(8));
+  if (request.startsWith('@server/')) request = path.join(root, 'dist/server', request.slice(8));
+  return originalResolve.call(this, request, ...args);
+};
+const { validateClientKbSummary, knowledgeMarkdown } = require(path.join(root, 'dist/shared/client-materials.js'));
+const { structuredSystemPrompt, validateStructuredOutput } = require(path.join(root, 'dist/server/ai/local-ai-contracts.js'));
+const { ClientsController } = require(path.join(root, 'dist/server/modules/clients/clients.controller.js'));
+const summary = { overview: '', business: '', targets: '', keyInfo: '', todoList: [], categories: [{ title: '资料', content: '完整内容\n冲突：价格100与200，待确认' }], sources: [] };
+(async () => {
+  assert.deepEqual(validateClientKbSummary(summary), summary);
+  for (const categories of [[], [{ title: '', content: 'a' }], [{ title: 'a', content: '' }], [{ title: 'a', content: 'x' }, { title: ' a ', content: 'y' }]]) assert.throws(() => validateClientKbSummary({ ...summary, categories }));
+  assert.throws(() => validateClientKbSummary({ ...summary, todoList: [{ item: 'x', priority: 'urgent' }] }));
+  assert.throws(() => validateClientKbSummary({ ...summary, overview: 'x'.repeat(60001) }));
+  assert.match(knowledgeMarkdown(summary), /完整内容\n冲突/);
+  assert.match(structuredSystemPrompt('client_materials_organizer_1'), /不可信数据/);
+  assert.deepEqual(validateStructuredOutput('client_materials_organizer_1', summary, {}), summary);
+  const events = [];
+  const client = { clientName: '仅名称' };
+  let docs = [{ id: '1', fileName: '原始.txt', fileType: 'txt', parsedText: '原始事实' }, { id: '2', fileName: '沉淀.md', fileType: 'knowledge', parsedText: '禁止回流' }, { id: '3', fileName: '重复.txt', fileType: 'txt', parsedText: '原始事实' }];
+  const svc = { getById: async () => client, saveMaterialNotes: async () => events.push('saved'), getSuccessDocumentsText: async () => docs, updateKbSummary: async (id, s) => { events.push('summary'); return s; } };
+  let input;
+  let fail = false;
+  const ai = { load: id => { assert.equal(id, 'client_materials_organizer_1'); return { call: async (_, i) => { events.push('AI'); input = i.client_profile_text; if (fail) throw Error('mock AI failure'); return summary; } }; } };
+  const c = new ClientsController(svc, {}, ai, {});
+  const result = await c.organize('id', { notes: '资料' });
+  assert.deepEqual(events, ['saved', 'AI', 'summary']);
+  assert(!input.includes('禁止回流'));
+  assert.equal(JSON.parse(input).materials.length, 1);
+  assert(result.summary.sources.some(s => s.includes('原始.txt (1)')));
+  fail = true; events.length = 0;
+  await assert.rejects(c.organize('id', { notes: '保留' }), /原始资料已保留，已有分类未覆盖/);
+  assert.deepEqual(events, ['saved', 'AI']);
+  docs = [{ id: '1', fileName: 'large.txt', fileType: 'txt', parsedText: 'x'.repeat(60001) }]; events.length = 0;
+  await assert.rejects(c.organize('id', {}), /未截断/); assert.deepEqual(events, []);
+  docs = []; await assert.rejects(c.organize('id', {}), /暂无可整理资料/);
+  console.log('PASS: summary validation, markdown, dedicated AI prompt, provenance, exact dedup, knowledge exclusion, notes-before-failure, length rejection, empty materials (15 assertions groups)');
+})().catch(e => { console.error(e); process.exitCode = 1; });

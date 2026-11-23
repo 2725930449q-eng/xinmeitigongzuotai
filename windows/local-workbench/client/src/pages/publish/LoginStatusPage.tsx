@@ -1,0 +1,224 @@
+import React from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { Loader2, RefreshCw, ShieldCheck, ShieldAlert } from 'lucide-react';
+
+import { Button } from '@client/src/components/ui/button';
+import { Badge } from '@client/src/components/ui/badge';
+import { Switch } from '@client/src/components/ui/switch';
+import {
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+} from '@client/src/components/ui/card';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@client/src/components/ui/table';
+import * as api from '@client/src/api/publish-task-queue';
+import type { LoginMatrixItem } from '@client/src/api/publish-task-queue';
+
+const PLATFORMS = [
+  { key: 'douyin' as const, label: '抖音' },
+  { key: 'shipinhao' as const, label: '视频号' },
+];
+
+const LoginStatusPage = () => {
+  const queryClient = useQueryClient();
+
+  const { data: rows, isLoading } = useQuery({
+    queryKey: ['publish-login-matrix'],
+    queryFn: api.getLoginMatrix,
+    // 打开开关后需要等扫码完成，这里持续刷新
+    refetchInterval: 4000,
+  });
+
+  const loginMutation = useMutation({
+    mutationFn: (body: { accountId: string; platform: string }) =>
+      api.startLoginSession(body),
+    onSuccess: () => {
+      toast.success('已打开浏览器，请在其中完成扫码登录');
+      void queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] });
+    },
+    onError: () => toast.error('启动登录失败，请确认本地代理可用'),
+  });
+
+  const clearMutation = useMutation({
+    mutationFn: (body: { accountId: string; platform: string }) =>
+      api.clearLoginSession(body),
+    onSuccess: () => {
+      toast.success('已清除该平台的登录状态，可重新扫码');
+      void queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] });
+    },
+    onError: () => toast.error('清除失败，请稍后再试'),
+  });
+
+  const toggle = (row: LoginMatrixItem, platform: 'douyin' | 'shipinhao', next: boolean) => {
+    if (!next) {
+      // 关闭开关只做界面提示，不主动清除 cookie，避免误删登录态
+      toast.info('如需退出登录，请在浏览器中手动退出对应账号');
+      return;
+    }
+    if (row[platform].status === 'logged_in') return;
+    loginMutation.mutate({ accountId: row.accountId, platform });
+  };
+
+  const readyCount = (rows ?? []).reduce(
+    (sum, row) =>
+      sum +
+      PLATFORMS.filter((p) => row[p.key].status === 'logged_in').length,
+    0,
+  );
+  const totalCount = (rows ?? []).length * PLATFORMS.length;
+
+  return (
+    <div className="p-6 space-y-5">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">账号登录态</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            每个账号的抖音和视频号使用独立的浏览器配置，互不影响。打开开关会弹出浏览器，扫码成功后开关自动变为已登录。
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <Badge variant="secondary" className="gap-1">
+            <ShieldCheck className="h-3.5 w-3.5" />
+            已登录 {readyCount}/{totalCount}
+          </Badge>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] })}
+          >
+            <RefreshCw className="mr-1 h-4 w-4" />
+            刷新
+          </Button>
+        </div>
+      </div>
+
+      <Card className="bg-card">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-lg">登录态总览</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {isLoading ? (
+            <div className="flex items-center justify-center py-10 text-muted-foreground">
+              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+              加载中…
+            </div>
+          ) : !rows || rows.length === 0 ? (
+            <div className="py-10 text-center text-sm text-muted-foreground">
+              暂无账号档案，请先到「账号档案」创建
+            </div>
+          ) : (
+            <div className="overflow-hidden rounded-md border border-border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>客户</TableHead>
+                    <TableHead>账号</TableHead>
+                    {PLATFORMS.map((p) => (
+                      <TableHead key={p.key} className="w-[220px]">
+                        {p.label}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((row) => (
+                    <TableRow key={row.accountId}>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {row.clientName || '-'}
+                      </TableCell>
+                      <TableCell className="text-sm font-medium">
+                        {row.accountName}
+                      </TableCell>
+                      {PLATFORMS.map((p) => {
+                        const session = row[p.key];
+                        const loggedIn = session.status === 'logged_in';
+                        const pending =
+                          loginMutation.isPending &&
+                          loginMutation.variables?.accountId === row.accountId &&
+                          loginMutation.variables?.platform === p.key;
+                        return (
+                          <TableCell key={p.key}>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Switch
+                                checked={loggedIn}
+                                onCheckedChange={(next) => toggle(row, p.key, next)}
+                              />
+                              <span
+                                className={`text-xs ${
+                                  loggedIn ? 'text-emerald-400' : 'text-muted-foreground'
+                                }`}
+                              >
+                                {pending
+                                  ? '等待扫码…'
+                                  : loggedIn
+                                    ? '已登录'
+                                    : session.status === 'pending_qr'
+                                      ? '待扫码'
+                                      : '未登录'}
+                              </span>
+                              {session.remark && !pending && (
+                                <span
+                                  className={`w-full text-[11px] leading-snug ${
+                                    /不一致|不符/.test(session.remark)
+                                      ? 'text-rose-400'
+                                      : 'text-muted-foreground'
+                                  }`}
+                                >
+                                  {session.remark}
+                                </span>
+                              )}
+                              {!loggedIn && !pending && (
+                                <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                              )}
+                              {loggedIn && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-2 text-xs text-muted-foreground"
+                                  disabled={clearMutation.isPending}
+                                  onClick={() => {
+                                    if (
+                                      !window.confirm(
+                                        `确定清除「${row.accountName}」的${p.label}登录状态吗？清除后需要重新扫码。`,
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    clearMutation.mutate({
+                                      accountId: row.accountId,
+                                      platform: p.key,
+                                    });
+                                  }}
+                                >
+                                  重登
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        );
+                      })}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+          <p className="mt-3 text-xs text-muted-foreground">
+            提示：发布真发任务前会校验这里的登录态，未登录的平台会被拦截。
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+};
+
+export default LoginStatusPage;

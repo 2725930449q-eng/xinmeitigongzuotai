@@ -1,0 +1,59 @@
+import { APP_FILTER } from '@nestjs/core';
+import { Module } from '@nestjs/common';
+import { LocalDatabaseModule } from './database/local-database.module';
+import { LocalCapabilityModule } from './ai/local-capability.module';
+import { LocalFileModule } from './files/local-file.module';
+
+import { GlobalExceptionFilter } from './common/filters/exception.filter';
+import { ViewModule } from './modules/view/view.module';
+import { FeishuConfigModule } from './modules/feishu-config/feishu-config.module';
+import { AccountsModule } from './modules/accounts/accounts.module';
+import { ClientsModule } from './modules/clients/clients.module';
+import { PlansModule } from './modules/plans/plans.module';
+import { ContentPlansModule } from './modules/content-plans/content-plans.module';
+import { PlanningDocsModule } from './modules/planning-docs/planning-docs.module';
+import { TopicsModule } from './modules/topics/topics.module';
+import { ScriptsModule } from './modules/scripts/scripts.module';
+import { MaterialsModule } from './modules/materials/materials.module';
+import { EditingTasksModule } from './modules/editing-tasks/editing-tasks.module';
+import { PublishModule } from './modules/publish/publish.module';
+import { PublishTaskQueueModule } from './modules/publish-task-queue/publish-task-queue.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
+import { ReviewAccountsModule } from './modules/review-accounts/review-accounts.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+
+@Module({
+  imports: [
+    LocalDatabaseModule,
+    LocalCapabilityModule,
+    LocalFileModule,
+    // ====== @route-section: business-modules START ======
+    FeishuConfigModule,
+    DashboardModule,
+    AccountsModule,
+    ClientsModule,
+    PlansModule,
+    ContentPlansModule,
+    PlanningDocsModule,
+    TopicsModule,
+    ScriptsModule,
+    MaterialsModule,
+    EditingTasksModule,
+    PublishModule,
+    PublishTaskQueueModule,
+    ReviewsModule,
+    ReviewAccountsModule,
+    // ====== @route-section: business-modules END ======
+
+    // ⚠️ @route-order: last
+    // ViewModule is the fallback route module, must be registered last.
+    ViewModule,
+  ],
+  providers: [
+    {
+      provide: APP_FILTER,
+      useClass: GlobalExceptionFilter,
+    },
+  ],
+})
+export class AppModule {}

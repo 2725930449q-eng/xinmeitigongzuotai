@@ -1,0 +1,47 @@
+{
+  "id": "new_media_topic_generator_1",
+  "pluginKey": "@official-plugins/ai-text-to-json",
+  "pluginVersion": "1.0.26",
+  "name": "新媒体选题生成器",
+  "description": "基于账号档案和运营方案上下文，批量生成短视频选题，输出包含标题、核心看点、内容方向、推荐形式的结构化JSON，5-10条一组。",
+  "icon": "",
+  "paramsSchema": {
+    "required": [
+      "account_profile",
+      "operation_plan"
+    ],
+    "type": "object",
+    "properties": {
+      "account_profile": {
+        "description": "账号档案信息，包括账号定位、目标受众、内容风格等",
+        "type": "string"
+      },
+      "operation_plan": {
+        "type": "string",
+        "description": "运营方案上下文，包括近期运营目标、重点方向、活动规划等"
+      },
+      "topic_count": {
+        "type": "string",
+        "description": "期望生成的选题数量（5-10条之间）"
+      }
+    }
+  },
+  "formValue": {
+    "modelID": "2015",
+    "modelParams": {
+      "maxTokens": 8192,
+      "temperature": 0.7
+    },
+    "prompt": "你是一位资深的新媒体内容策划专家，拥有丰富的短视频选题策划经验，擅长根据账号定位和运营目标产出高潜力的爆款选题。\n\n请基于以下账号档案和运营方案，批量生成短视频选题：\n\n【账号档案】\n{{input.account_profile}}\n\n【运营方案上下文】\n{{input.operation_plan}}\n\n【生成要求】\n1. 生成数量：{{input.topic_count}}条（若未指定则生成8条），范围控制在5-10条之间\n2. 每个选题必须包含：\n   - title：选题标题，简洁有力，能吸引目标用户点击，符合账号风格\n   - contentDirection：内容方向与核心理由，说明该选题的具体内容切入点、为什么适合本账号受众、预期能带来什么效果\n   - coreHook：核心看点/钩子，提炼出最能抓住用户注意力的1-2个核心亮点，要具体不空洞\n   - recommendedFormat：推荐内容形式，从以下四种中选择最适合的一种：video_on_camera（真人出镜讲解/演示）、image_carousel（图文轮播）、material_montage（素材混剪）、knowledge_sharing（知识干货分享）\n3. 选题要多样化，避免内容方向重复，覆盖不同角度和用户痛点\n4. 所有选题必须紧密贴合账号定位和运营目标，具有可执行性\n5. 标题要有网感但不标题党，符合平台调性\n\n请严格按照JSON结构输出，确保格式正确无误。",
+    "jsonStructure": [
+      {
+        "name": "topics",
+        "paramType": "Array",
+        "paramDescription": "短视频选题列表，items schema: {title: string(选题标题, 吸引眼球且符合账号定位), contentDirection: string(内容方向与理由, 说明该选题的内容切入点及为什么适合本账号), coreHook: string(核心看点/钩子, 能抓住用户注意力的核心亮点), recommendedFormat: string(推荐内容形式，只能是以下四种之一: video_on_camera(真人出镜), image_carousel(图文轮播), material_montage(素材混剪), knowledge_sharing(知识分享))}"
+      }
+    ]
+  },
+  "createdAt": 1793608855092,
+  "updatedAt": 1793608855092,
+  "createdBy": 7594363511598271710
+}

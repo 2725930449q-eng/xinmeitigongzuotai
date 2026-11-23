@@ -1,0 +1,499 @@
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+import {
+  DRIZZLE_DATABASE,
+  CapabilityService,
+  type PostgresJsDatabase,
+} from '@lark-apaas/fullstack-nestjs-core';
+import { and, count, desc, eq } from 'drizzle-orm';
+import { scripts, topics, accounts, clients, contentPlans, plans, planningDocuments } from '@server/database/schema';
+import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.interface';
+import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
+import type { CreateScriptDto, UpdateScriptDto, ScriptQueryDto } from './scripts.dto';
+import type { NewMediaOperationAssistantOneOutput } from '@shared/plugin-types';
+
+const OPERATION_ASSISTANT_PLUGIN_ID = 'new_media_operation_assistant_1';
+const WEB_SEARCH_PLUGIN_ID = 'new_media_web_search_assistant_1';
+
+@Injectable()
+export class ScriptsService {
+  private readonly logger = new Logger(ScriptsService.name);
+
+  constructor(
+    @Inject(DRIZZLE_DATABASE) private readonly db: PostgresJsDatabase,
+    @Inject(CapabilityService)
+    private readonly capabilityService: CapabilityService,
+  ) {}
+
+  async findAll(query: ScriptQueryDto): Promise<ScriptListResponse> {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 10;
+    const offset = (page - 1) * pageSize;
+
+    const conditions = [];
+    if (query.topicId) conditions.push(eq(scripts.topicId, query.topicId));
+    if (query.accountId) conditions.push(eq(scripts.accountId, query.accountId));
+    if (query.status) conditions.push(eq(scripts.status, query.status));
+    if (query.scriptType) conditions.push(eq(scripts.scriptType, query.scriptType));
+
+    const hasClientFilter = !!query.clientId;
+    const needsAccountsJoin = hasClientFilter;
+    const hasConditions = conditions.length > 0 || hasClientFilter;
+
+    const baseQuery = this.db
+      .select()
+      .from(scripts)
+      .leftJoin(topics, eq(scripts.topicId, topics.id))
+      .leftJoin(accounts, eq(scripts.accountId, accounts.id))
+      .where(
+        hasConditions
+          ? and(
+              ...conditions,
+              ...(hasClientFilter ? [eq(accounts.clientId, query.clientId!)] : []),
+            )
+          : undefined,
+      )
+      .orderBy(desc(scripts.createdAt))
+      .limit(pageSize)
+      .offset(offset);
+
+    const countQuery = needsAccountsJoin
+      ? this.db
+          .select({ count: count() })
+          .from(scripts)
+          .leftJoin(accounts, eq(scripts.accountId, accounts.id))
+          .where(
+            and(
+              ...conditions,
+              ...(hasClientFilter ? [eq(accounts.clientId, query.clientId!)] : []),
+            ),
+          )
+      : this.db
+          .select({ count: count() })
+          .from(scripts)
+          .where(conditions.length > 0 ? and(...conditions) : undefined);
+
+    const [totalResult, rows] = await Promise.all([countQuery, baseQuery]);
+
+    const total = totalResult[0]?.count ?? 0;
+
+    const items: Script[] = rows.map((row) => ({
+      id: row.scripts.id,
+      topicId: row.scripts.topicId ?? '',
+      topicTitle: row.topics?.title ?? '',
+      accountId: row.scripts.accountId,
+      accountName: row.accounts?.accountName ?? '',
+      scriptType: row.scripts.scriptType as Script['scriptType'],
+      title: row.scripts.title,
+      content: row.scripts.content,
+      durationSeconds: row.scripts.durationSeconds ?? undefined,
+      shotCount: row.scripts.shotCount ?? undefined,
+      status: row.scripts.status as Script['status'],
+      aiGenerated: row.scripts.aiGenerated,
+      createdAt: row.scripts.createdAt.toISOString(),
+    }));
+
+    return { items, total, page, pageSize };
+  }
+
+  async findOne(id: string): Promise<Script> {
+    const rows = await this.db
+      .select()
+      .from(scripts)
+      .leftJoin(topics, eq(scripts.topicId, topics.id))
+      .leftJoin(accounts, eq(scripts.accountId, accounts.id))
+      .where(eq(scripts.id, id))
+      .limit(1);
+
+    if (rows.length === 0) {
+      throw new NotFoundException('脚本不存在');
+    }
+
+    const row = rows[0];
+    return {
+      id: row.scripts.id,
+      topicId: row.scripts.topicId ?? '',
+      topicTitle: row.topics?.title ?? '',
+      accountId: row.scripts.accountId,
+      accountName: row.accounts?.accountName ?? '',
+      scriptType: row.scripts.scriptType as Script['scriptType'],
+      title: row.scripts.title,
+      content: row.scripts.content,
+      durationSeconds: row.scripts.durationSeconds ?? undefined,
+      shotCount: row.scripts.shotCount ?? undefined,
+      status: row.scripts.status as Script['status'],
+      aiGenerated: row.scripts.aiGenerated,
+      createdAt: row.scripts.createdAt.toISOString(),
+    };
+  }
+
+  async create(dto: CreateScriptDto): Promise<Script> {
+    const inserted = await this.db
+      .insert(scripts)
+      .values({
+        topicId: dto.topicId,
+        accountId: dto.accountId,
+        scriptType: dto.scriptType ?? 'video_on_camera',
+        title: dto.title,
+        content: dto.content ?? '',
+        durationSeconds: dto.durationSeconds,
+        shotCount: dto.shotCount,
+        status: dto.status ?? 'pending',
+        aiGenerated: false,
+      })
+      .returning({ id: scripts.id });
+
+    return this.findOne(inserted[0].id);
+  }
+
+  async update(id: string, dto: UpdateScriptDto): Promise<Script> {
+    const patch: Partial<typeof scripts.$inferInsert> = {};
+    if (dto.topicId !== undefined) patch.topicId = dto.topicId;
+    if (dto.accountId !== undefined) patch.accountId = dto.accountId;
+    if (dto.scriptType !== undefined) patch.scriptType = dto.scriptType;
+    if (dto.title !== undefined) patch.title = dto.title;
+    if (dto.content !== undefined) patch.content = dto.content;
+    if (dto.durationSeconds !== undefined) patch.durationSeconds = dto.durationSeconds;
+    if (dto.shotCount !== undefined) patch.shotCount = dto.shotCount;
+    if (dto.status !== undefined) patch.status = dto.status;
+
+    if (Object.keys(patch).length === 0) {
+      return this.findOne(id);
+    }
+
+    const updated = await this.db
+      .update(scripts)
+      .set(patch)
+      .where(eq(scripts.id, id))
+      .returning({ id: scripts.id });
+
+    if (updated.length === 0) {
+      throw new NotFoundException('脚本不存在');
+    }
+
+    return this.findOne(updated[0].id);
+  }
+
+  async remove(id: string): Promise<void> {
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!uuidRegex.test(id)) {
+      throw new BadRequestException('无效的脚本ID');
+    }
+    const deleted = await this.db
+      .delete(scripts)
+      .where(eq(scripts.id, id))
+      .returning({ id: scripts.id });
+
+    if (deleted.length === 0) {
+      throw new NotFoundException('脚本不存在');
+    }
+  }
+
+  async generateBatch(dto: { topicIds: string[]; scriptType?: string; angle?: string; durationSeconds?: number }): Promise<{ created: number; scripts: Script[] }> {
+    const uniqueTopicIds = [...new Set(dto.topicIds)];
+    if (uniqueTopicIds.length === 0) throw new BadRequestException('请至少选择一个选题');
+    const results = await Promise.all(uniqueTopicIds.map((topicId) => this.generate({ topicId, scriptType: dto.scriptType, angle: dto.angle, durationSeconds: dto.durationSeconds })));
+    return { created: results.length, scripts: results.map((result) => result.script) };
+  }
+
+  async generate(dto: { topicId: string; scriptType?: string; angle?: string; durationSeconds?: number }): Promise<{ script: Script }> {
+    const topicRows = await this.db
+      .select({ id: topics.id, title: topics.title, contentFormat: topics.contentFormat, accountId: topics.accountId })
+      .from(topics)
+      .where(eq(topics.id, dto.topicId))
+      .limit(1);
+    if (topicRows.length === 0) throw new NotFoundException('选题不存在');
+    const topic = topicRows[0];
+    const [draft] = await this.db.insert(scripts).values({
+      topicId: topic.id,
+      accountId: topic.accountId,
+      scriptType: dto.scriptType ?? topic.contentFormat ?? 'video_on_camera',
+      title: topic.title,
+      content: '脚本后台创作中，请在脚本记录查看进度。',
+      status: 'in_progress',
+      aiGenerated: true,
+    }).returning({ id: scripts.id });
+    await this.db.update(topics).set({ status: 'scripted' }).where(eq(topics.id, topic.id));
+    void this.generateInBackground(dto, draft.id);
+    return { script: await this.findOne(draft.id) };
+  }
+
+  private async generateInBackground(dto: { topicId: string; scriptType?: string; angle?: string; durationSeconds?: number }, draftId: string): Promise<void> {
+    try {
+    // 1. 查询选题 + 账号信息
+    const topicRows = await this.db
+      .select({
+        id: topics.id,
+        title: topics.title,
+        contentFormat: topics.contentFormat,
+        coreHook: topics.coreHook,
+        contentPlanId: topics.contentPlanId,
+        accountId: topics.accountId,
+      })
+      .from(topics)
+      .where(eq(topics.id, dto.topicId))
+      .limit(1);
+
+    if (topicRows.length === 0) {
+      throw new NotFoundException('选题不存在');
+    }
+
+    const topic = topicRows[0];
+    const planningRows = topic.contentPlanId
+      ? await this.db
+          .select({
+            planTitle: plans.title,
+            planSummary: plans.summary,
+            planningTitle: planningDocuments.title,
+            planningSummary: planningDocuments.summary,
+            publishRhythm: planningDocuments.publishRhythm,
+            stagePlans: planningDocuments.stagePlans,
+            contentCalendar: planningDocuments.contentCalendar,
+            topicQuotas: planningDocuments.topicQuotas,
+            executionNotes: planningDocuments.executionNotes,
+          })
+          .from(contentPlans)
+          .leftJoin(plans, eq(contentPlans.planId, plans.id))
+          .leftJoin(planningDocuments, and(eq(planningDocuments.planId, contentPlans.planId), eq(planningDocuments.isCurrent, true)))
+          .where(eq(contentPlans.id, topic.contentPlanId))
+          .limit(1)
+      : [];
+    const planning = planningRows[0] ?? null;
+    const scriptType = (dto.scriptType ??
+      topic.contentFormat ??
+      'video_on_camera') as ContentFormat;
+
+    const accountRows = await this.db
+      .select({
+        accountName: accounts.accountName,
+        platform: accounts.platform,
+        accountPositioning: accounts.accountPositioning,
+        contentCategory: accounts.contentCategory,
+        targetAudience: accounts.targetAudience,
+        personaStyle: accounts.personaStyle,
+        recentPromotionGoals: accounts.recentPromotionGoals,
+        clientThoughts: accounts.clientThoughts,
+        complianceTaboos: accounts.complianceTaboos,
+        clientId: accounts.clientId,
+      })
+      .from(accounts)
+      .where(eq(accounts.id, topic.accountId))
+      .limit(1);
+
+    const account = accountRows[0];
+
+    let clientInfo: {
+      businessProduct: string;
+      coreSellingPoints: string;
+      industry: string;
+    } | null = null;
+    if (account?.clientId) {
+      const clientRows = await this.db
+        .select({
+          businessProduct: clients.businessProduct,
+          coreSellingPoints: clients.coreSellingPoints,
+          industry: clients.industry,
+        })
+        .from(clients)
+        .where(eq(clients.id, account.clientId))
+        .limit(1);
+      if (clientRows.length > 0) {
+        clientInfo = clientRows[0];
+      }
+    }
+
+    // 2. 构造 prompt
+    const userPrompt = this.buildScriptPrompt(
+      topic.title,
+      topic.coreHook ?? '',
+      scriptType,
+      account,
+      clientInfo,
+      dto.angle,
+      dto.durationSeconds,
+      planning,
+    );
+
+    const webSearch = (await this.capabilityService
+      .load(WEB_SEARCH_PLUGIN_ID)
+      .call('searchSummary', { query: `${topic.title} ${clientInfo?.industry ?? ''} 行业热点 用户痛点` })) as string;
+    const enrichedPrompt = `${userPrompt}\n\n【联网参考（需核验）】\n${webSearch}`;
+
+    // 3. 调用 AI 流式生成
+    this.logger.log(
+      `开始调用 AI 脚本生成插件，topicId=${dto.topicId}，类型=${scriptType}`,
+    );
+
+    const stream = (await this.capabilityService
+      .load(OPERATION_ASSISTANT_PLUGIN_ID)
+      .callStream('textGenerate', {
+        user_prompt: enrichedPrompt,
+      })) as AsyncIterable<NewMediaOperationAssistantOneOutput>;
+
+    let content = '';
+    for await (const chunk of stream) {
+      content += chunk.content ?? chunk.response ?? '';
+    }
+
+    this.logger.log(
+      `AI 脚本生成完成，长度: ${content.length} 字符`,
+    );
+
+    if (!content.trim()) {
+      throw new BadRequestException('AI 生成脚本内容为空，请重试');
+    }
+
+    // 4. 估算时长和镜头数（按内容长度粗估）
+    const charCount = content.length;
+    // 平均每秒 3-4 字口播
+    const durationSeconds = Math.max(30, Math.round(charCount / 3.5));
+    // 每约 100 字一个镜头
+    const shotCount = Math.max(3, Math.round(charCount / 100));
+
+    await this.db
+      .update(scripts)
+      .set({ content, durationSeconds, shotCount, status: 'pending' })
+      .where(eq(scripts.id, draftId));
+    this.logger.log(`脚本后台创作完成，scriptId=${draftId}`);
+    } catch (error) {
+      this.logger.error(`脚本后台创作失败，scriptId=${draftId}`, error);
+      await this.db.update(scripts).set({
+        status: 'failed',
+        content: `脚本创作失败：${error instanceof Error ? error.message : '请稍后重试'}`,
+      }).where(eq(scripts.id, draftId));
+    }
+  }
+
+  async aiEdit(id: string, instruction: string): Promise<{ script: Script }> {
+    const script = await this.findOne(id);
+    const request = instruction.trim();
+    if (!request) throw new BadRequestException('请输入希望 AI 调整的内容');
+    const prompt = `你是脚本编辑专家。请在不改变选题核心事实、账号定位和合规边界的前提下，按用户要求修改脚本。\n\n原脚本：\n${script.content}\n\n用户修改要求：\n${request}\n\n要求：保留标题、内容结构、标签、思考角度和完整口播逐字稿；如果修改影响逐字稿，必须同步更新逐字稿。只输出修改后的完整脚本，不要解释修改过程。`;
+    const stream = (await this.capabilityService.load(OPERATION_ASSISTANT_PLUGIN_ID).callStream('textGenerate', { user_prompt: prompt })) as AsyncIterable<NewMediaOperationAssistantOneOutput>;
+    let content = '';
+    for await (const chunk of stream) content += chunk.content ?? chunk.response ?? '';
+    if (!content.trim()) throw new BadRequestException('AI 修改结果为空，请重试');
+    const updated = await this.db.update(scripts).set({ content, status: 'pending' }).where(eq(scripts.id, id)).returning({ id: scripts.id });
+    if (updated.length === 0) throw new NotFoundException('脚本不存在');
+    return { script: await this.findOne(id) };
+  }
+
+  private buildScriptPrompt(
+    topicTitle: string,
+    coreHook: string,
+    scriptType: ContentFormat,
+    account?: {
+      accountName: string;
+      platform: string;
+      accountPositioning: string;
+      contentCategory: string;
+      targetAudience: string;
+      personaStyle: string;
+      recentPromotionGoals: string;
+      clientThoughts: string;
+      complianceTaboos: string;
+    },
+    clientInfo?: {
+      businessProduct: string;
+      coreSellingPoints: string;
+      industry: string;
+    } | null,
+    angle?: string,
+    durationSeconds?: number,
+    planning?: {
+      planTitle: string | null;
+      planSummary: string | null;
+      planningTitle: string | null;
+      planningSummary: string | null;
+      publishRhythm: unknown;
+      stagePlans: unknown;
+      contentCalendar: string | null;
+      topicQuotas: unknown;
+      executionNotes: string | null;
+    } | null,
+  ): string {
+    const typeLabel =
+      CONTENT_FORMAT_LABELS[scriptType] ?? '短视频';
+    const accountInfo = account
+      ? `
+账号名称：${account.accountName}
+平台：${account.platform}
+账号定位：${account.accountPositioning}
+内容垂类：${account.contentCategory}
+目标人群：${account.targetAudience}
+人设风格：${account.personaStyle}
+近期推广目标：${account.recentPromotionGoals}
+客户想法与偏好：${account.clientThoughts}
+合规禁忌：${account.complianceTaboos}`
+      : '';
+    const clientSection = clientInfo
+      ? `
+业务/产品：${clientInfo.businessProduct}
+核心卖点：${clientInfo.coreSellingPoints}
+所属行业：${clientInfo.industry}`
+      : '';
+
+    const planningInfo = planning
+      ? `
+
+## 所属方案与完整内容规划（必须全部参考）
+方案：${planning.planTitle ?? ''}
+方案摘要：${planning.planSummary ?? ''}
+规划：${planning.planningTitle ?? ''}
+规划摘要：${planning.planningSummary ?? ''}
+发布节奏：${JSON.stringify(planning.publishRhythm ?? {})}
+全部阶段：${JSON.stringify(planning.stagePlans ?? [])}
+内容日历：${planning.contentCalendar ?? ''}
+选题配额：${JSON.stringify(planning.topicQuotas ?? [])}
+执行说明：${planning.executionNotes ?? ''}`
+      : '';
+
+    // 正文形态按内容形式区分：大字报=画面文字，其余=口播逐字稿
+    const isBigText = scriptType === 'big_text_poster';
+    const isCarousel = scriptType === 'image_carousel';
+    const bodyInstruction = isBigText
+      ? '大字报画面文字：按屏分段，每行是一屏的大字文案，短句、有冲击力，不要口播稿、不要旁白。'
+      : isCarousel
+        ? '图集正文：按图片顺序分行写出每张图上的文字。'
+        : '口播逐字稿：从开头到结尾可以直接照读的完整文字，分段书写；不要提纲、不要分镜、不要画面描述。';
+    const bodyRule = isBigText
+      ? '正文必须是画面上呈现的大字文案，短句直给，一屏传达一个意思。'
+      : isCarousel
+        ? '正文按图序写清每张图的文字。'
+        : `正文必须是完整口播逐字稿${durationSeconds ? `，约 ${durationSeconds} 秒口播量` : ''}，能直接照读。`;
+
+    return `请为以下选题生成一份${typeLabel}类型的短视频脚本。${planningInfo}
+
+## 选题信息
+- 标题：${topicTitle}
+- 核心看点/内容方向：${coreHook || '无'}
+- 用户指定选题角度：${angle || '请结合选题和完整规划判断最佳角度'}
+- 用户指定内容时长：${durationSeconds ? `${durationSeconds}秒` : '根据平台和选题合理安排'}${accountInfo}${clientSection}
+
+## 输出格式（只输出这三部分，不要分镜、不要画面描述、不要时长建议）
+请严格按以下三段输出，用【】标记：
+
+【标题】
+一句话标题，不超过 30 字，直接、有信息量，不要书名号。
+
+【正文】
+${bodyInstruction}
+
+【标签】
+5-8 个话题标签，全部以 # 开头，用空格分隔，例如：#AI出海 #跨境物流 #外贸获客
+
+## 创作要求
+1. ${bodyRule}
+2. 语言口语化，符合短视频表达习惯，避免书面腔和长句；
+3. 贴合账号人设风格、目标人群和客户业务；
+4. 正文要让观众听完/看完能拿到具体信息，不要空话套话；
+5. 不得违背方案、内容规划、账号档案、客户资料和合规禁忌；联网参考只能作为补充，无法核验的事实要标注待核实。
+
+请直接输出这三部分内容，不要任何额外说明、不要 Markdown 代码块。`;
+  }
+}

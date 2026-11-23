@@ -1,0 +1,58 @@
+{
+  "id": "client_profile_to_structured_knowledge_1",
+  "pluginKey": "@official-plugins/ai-text-to-json",
+  "pluginVersion": "1.0.26",
+  "name": "客户档案资料结构化整理",
+  "description": "将客户档案资料文本自动提取并整理成结构化的客户知识库总结，包含客户概览、业务信息、目标诉求、关键信息及待补充项。",
+  "icon": "",
+  "paramsSchema": {
+    "type": "object",
+    "properties": {
+      "client_profile_text": {
+        "type": "string",
+        "description": "待整理的客户档案资料文本内容"
+      }
+    },
+    "required": [
+      "client_profile_text"
+    ]
+  },
+  "formValue": {
+    "prompt": "你是客户资料整理专家。请根据以下客户档案信息（包括客户基本字段和上传的文档资料），提取并整理成结构化的客户知识库总结。要求：信息必须基于原文，禁止编造；无法确认的信息放入待补充项。输入文本：{{input.client_profile_text}}",
+    "jsonStructure": [
+      {
+        "paramDescription": "客户概览（一句话总结客户是谁、做什么、核心特征）",
+        "paramType": "String",
+        "name": "overview"
+      },
+      {
+        "paramType": "String",
+        "name": "business",
+        "paramDescription": "业务与产品（客户的业务范围、主营产品/服务、核心卖点、商业模式）"
+      },
+      {
+        "name": "targets",
+        "paramDescription": "目标与诉求（客户的近期推广目标、期望达成的结果、痛点与需求）",
+        "paramType": "String"
+      },
+      {
+        "paramDescription": "关键信息（客户的目标人群、行业、预算资源、合规禁忌、对接人等其他重要信息）",
+        "paramType": "String",
+        "name": "keyInfo"
+      },
+      {
+        "name": "todoList",
+        "paramDescription": "待补充项列表，items schema: {item: string(待补充事项描述), priority: string(优先级：高/中/低)}",
+        "paramType": "Array"
+      }
+    ],
+    "modelID": "2015",
+    "modelParams": {
+      "maxTokens": 2000,
+      "temperature": 0.3
+    }
+  },
+  "createdAt": 1793603342881,
+  "updatedAt": 1793603342881,
+  "createdBy": 7594363511598271710
+}

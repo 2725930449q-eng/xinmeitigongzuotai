@@ -1,0 +1,43 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.next/
+.spark/
+__pycache__/
+*.pyc
+
+# Python 虚拟环境
+venv/
+.venv/
+
+# 浏览器登录态（含 cookie，等同密码）
+browser_profiles/
+browser_data_sph/
+browser_data/
+
+# 数据库物理文件
+data/postgres/
+**/pg_wal/
+
+# 客户素材与上传文件
+data/uploads/
+**/uploads/
+
+# 日志
+logs/
+*.log
+
+# 环境配置（含数据库密码、API 密钥）
+.env
+.env.local
+.env.*.local
+
+# 数据库备份（含客户数据）
+*.dump
+*.sql
+数据迁移/
+
+# 运行期文件
+.run/
+*.pid
+tasks.db

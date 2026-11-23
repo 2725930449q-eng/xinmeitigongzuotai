@@ -1,0 +1,864 @@
+"""
+视频号自动发布模块
+基于《良策AI工作台自动化发布流程规格》第8章走查结果
+关键差异：登录态脆弱、发表即公开、定时选完点页面空白处确认
+"""
+from playwright.sync_api import sync_playwright, BrowserContext, Page
+from pathlib import Path
+import subprocess
+import time
+
+BROWSER_DATA_DIR = Path(__file__).parent.parent / "browser_data_sph"
+PLATFORM_URL = "https://channels.weixin.qq.com/platform"
+CREATE_URL = "https://channels.weixin.qq.com/platform/post/create"
+LIST_URL = "https://channels.weixin.qq.com/platform/post/list"
+
+
+def _kill_profile_chrome(profile_dir: str) -> None:
+    """启动前清掉占用该 profile 的残留 Chrome，否则会报"会话已在另一个会话中打开"。"""
+    if not profile_dir:
+        return
+    try:
+        subprocess.run(
+            [
+                "powershell.exe", "-NoProfile", "-Command",
+                "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
+                + profile_dir.replace("\\", "\\\\").replace("'", "''")
+                + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            ],
+            capture_output=True, timeout=20,
+        )
+        time.sleep(1.5)
+    except Exception:
+        pass
+    # Chrome 崩退会留下单例锁，不清掉会一直报"会话已在另一个会话中打开"
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+        try:
+            (Path(profile_dir) / name).unlink()
+        except Exception:
+            pass
+
+
+def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
+    data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    if profile_dir:
+        _kill_profile_chrome(str(data_dir))
+    pw = sync_playwright().start()
+    try:
+        context = pw.chromium.launch_persistent_context(
+            user_data_dir=str(data_dir),
+            channel="chrome",
+            headless=headless,
+            # 注：不要开 chromium_sandbox，当前环境会让 Chrome 启动即崩。
+            # 用 --test-type 抑制"不受支持的命令行标记"提示。
+            no_viewport=True,  # 让窗口大小决定视口，避免 viewport 与窗口不匹配导致布局错位
+            args=[
+                "--disable-blink-features=AutomationControlled",
+                "--test-type",
+                "--window-size=1920,1080",
+                "--deny-permission-prompts",
+                "--window-position=0,0",
+            ],
+        )
+    except Exception:
+        # 同上：启动失败要关掉 playwright，避免污染后续调用
+        try:
+            pw.stop()
+        except Exception:
+            pass
+        raise
+    page = context.pages[0] if context.pages else context.new_page()
+    return pw, context, page
+
+
+def _scroll_click(page: Page, locator, timeout: int = 8000) -> bool:
+    """视频号发表页较长，元素常在视口外，先滚动再点击。"""
+    try:
+        locator.scroll_into_view_if_needed(timeout=timeout)
+        time.sleep(0.4)
+    except Exception:
+        pass
+    try:
+        locator.click(timeout=timeout)
+        return True
+    except Exception as e:
+        print(f"   点击失败: {e}")
+        return False
+
+
+def _confirm_by_blank_click(page: Page):
+    """视频号定时没有确认按钮，必须点页面空白处让选择生效。"""
+    try:
+        page.mouse.click(8, 8)
+    except Exception:
+        pass
+    time.sleep(1)
+
+def _all_text(page: Page) -> str:
+    """把主页面和所有 iframe 的可见文本合起来，避免只查主 frame 漏判。"""
+    parts = []
+    for frame in page.frames:
+        try:
+            parts.append(frame.inner_text("body"))
+        except Exception:
+            continue
+    return "\n".join(parts)
+
+
+def check_login(page: Page) -> bool:
+    """视频号登录检测：必须先排除登录遮罩，再看后台特征。
+
+    只看 URL 会误判：未登录时 /platform 会显示营销落地页 + 二维码弹窗，
+    落地页里也含"发表视频"等词，不能当作已登录。
+    """
+    page.goto(PLATFORM_URL, wait_until="domcontentloaded")
+    time.sleep(3)
+    url = page.url
+    if "/login" in url:
+        return False
+
+    try:
+        text = _all_text(page)
+    except Exception:
+        return False
+
+    # 1) 登录遮罩优先判掉（这是最可靠的未登录信号）
+    for marker in ("登录视频号助手", "微信扫一扫", "扫码登录", "请使用微信扫一扫"):
+        if marker in text:
+            return False
+    # 2) 营销落地页
+    if "一站式服务" in text and "让创作更简单" in text:
+        return False
+    # 3) 会话过期
+    if "登录已过期" in text or "二维码已失效" in text:
+        return False
+    # 4) 没有视频号的账号
+    if "未开通视频号" in text or "开通视频号" in text:
+        return False
+
+    # 5) 必须能看到后台特征才算登录
+    for marker in ("视频管理", "发表视频", "视频号ID", "昨日数据"):
+        if marker in text:
+            return True
+    return False
+
+
+def _logged_in_now(page: Page) -> bool:
+    """不跳转，判断当前上下文里是否已有登录后的视频号页面。
+
+    扫码后可能在新标签页打开后台，所以要遍历所有页面，不能只看原来那一个。
+    """
+    pages = []
+    try:
+        pages = list(page.context.pages)
+    except Exception:
+        pages = [page]
+    for item in pages:
+        try:
+            url = item.url or ""
+        except Exception:
+            continue
+        if "channels.weixin.qq.com" in url and "/login" not in url:
+            return True
+    return False
+
+
+def ensure_login(page: Page):
+    if check_login(page):
+        print("✅ 视频号已登录")
+        return
+    print("⏳ 视频号未登录，请在浏览器里扫码（微信APP扫）...")
+    # 只打开一次，之后纯轮询当前页面，避免反复刷新
+    page.goto(PLATFORM_URL, wait_until="domcontentloaded")
+    for i in range(120):
+        time.sleep(3)
+        if _logged_in_now(page):
+            print("✅ 视频号登录成功")
+            return
+        # 兜底：每 15 次（约 45 秒）真正跳转确认一次，避免只靠 URL 判断漏检
+        if i > 0 and i % 15 == 0:
+            try:
+                if check_login(page):
+                    print("✅ 视频号登录成功（跳转确认）")
+                    return
+            except Exception:
+                # 扫码刚完成时页面会自己跳转，此时再 goto 会互相打断，
+                # 属于正常竞态，忽略并继续等待即可。
+                pass
+        print(f"   等待扫码... ({i+1}/120)")
+    raise TimeoutError("视频号扫码超时")
+
+
+def upload_video(page: Page, video_path: str):
+    """上传视频"""
+    print(f"📤 上传视频: {video_path}")
+    page.goto(CREATE_URL, wait_until="domcontentloaded")
+
+    # 等页面内容真正加载出来（"发表动态"标题出现）
+    print("   等待页面加载...")
+    for i in range(30):
+        time.sleep(1)
+        if page.locator("text=发表动态").count() > 0:
+            print(f"   页面已加载（{i}秒）")
+            break
+    else:
+        print("⚠️ 30秒内页面内容未加载")
+
+    time.sleep(3)
+
+    # 先处理"将此次编辑保留?"弹窗
+    try:
+        if page.locator("text=将此次编辑保留").count() > 0:
+            print("   发现草稿弹窗，点取消...")
+            page.locator("button:has-text('取消'), button:has-text('不保留')").first.click(timeout=3000)
+            time.sleep(1)
+    except Exception:
+        pass
+
+    # 直接用 set_input_files 注入文件（上次验证过这个方式能触发上传）
+    print("   注入视频文件...")
+    try:
+        file_input = page.locator("input[type='file']").first
+        file_input.wait_for(state="attached", timeout=10000)
+        file_input.set_input_files(video_path)
+        print("   文件已注入")
+    except Exception as e:
+        print(f"   注入失败: {e}")
+        raise
+
+    # 上传开始标志：出现"封面预览"文字
+    started = False
+    for i in range(30):
+        time.sleep(1)
+        if page.locator("text=封面预览").count() > 0:
+            print(f"   上传已开始（{i}秒，封面预览出现）")
+            started = True
+            break
+    if not started:
+        print("⚠️ 30秒内未检测到'封面预览'")
+
+    # 上传完成标志：出现"删除"按钮
+    closed_hits = 0
+    for i in range(180):
+        time.sleep(2)
+        # 浏览器被关闭/崩溃时必须立刻失败，否则会一直空转到超时
+        try:
+            if page.is_closed():
+                raise RuntimeError("视频号：浏览器已被关闭，上传中断")
+        except RuntimeError:
+            raise
+        except Exception:
+            closed_hits += 1
+            if closed_hits >= 3:
+                raise RuntimeError("视频号：浏览器连接已断开，上传中断")
+        try:
+            if page.locator("button:has-text('删除')").count() > 0:
+                time.sleep(3)
+                print(f"✅ 上传完成（删除按钮已出现）")
+                return
+        except Exception:
+            closed_hits += 1
+            if closed_hits >= 3:
+                raise RuntimeError("视频号：浏览器连接已断开，上传中断")
+        if i % 10 == 0:
+            print(f"   上传中... ({i*2}秒)")
+    raise TimeoutError("视频号上传超时")
+
+
+def _get_micro_frame(page: Page):
+    """视频号用 wujie 微前端，封面弹窗在 /micro/ 子应用 frame 里"""
+    for f in page.frames:
+        if "/micro/" in f.url:
+            return f
+    return page.main_frame
+
+
+def _find_confirm_btn(micro):
+    """在 micro frame 内用 JS 定位'确认'按钮（wujie 子应用里 Playwright locator 定位失效）。
+    返回 (是否可见, 是否找到)。"""
+    return micro.evaluate('''
+        (() => {
+            const btns = Array.from(document.querySelectorAll('button'));
+            const b = btns.find(x => x.innerText.trim() === '确认' && x.className.includes('primary'))
+                  || btns.find(x => x.innerText.trim() === '确认');
+            if (!b) return {found: false, visible: false};
+            const r = b.getBoundingClientRect();
+            const visible = getComputedStyle(b).display !== 'none' && r.height > 0 && !b.disabled;
+            return {found: true, visible: visible, disabled: b.disabled};
+        })()
+    ''')
+
+
+def set_cover(page: Page):
+    """封面设置（wujie 微前端，弹窗在 /micro/ 子应用 frame 内）：
+    1) 鼠标坐标点击 .edit-btn 中心（locator.click 被封面图拦截、dispatch_event 是合成事件触发不了 wujie）
+    2) micro frame 内轮询到'确认'按钮可见后，JS .click()（该 frame 里 Playwright locator 定位失效）
+    3) 等确认按钮不可见（弹窗关闭）"""
+    print("🖼️  设置封面")
+    try:
+        # 等封面预览生成（.edit-btn 元素出现）
+        print("   等待封面生成...")
+        btn = page.locator(".edit-btn").first
+        btn.wait_for(state="attached", timeout=15000)
+        try:
+            btn.scroll_into_view_if_needed(timeout=8000)
+            time.sleep(0.5)
+        except Exception:
+            pass
+        time.sleep(2)
+        print("   封面编辑按钮已出现")
+
+        # 用真实鼠标坐标点击 .edit-btn 中心（穿透 wujie，触发子应用弹窗）
+        box = btn.bounding_box()
+        cx = box["x"] + box["width"] / 2
+        cy = box["y"] + box["height"] / 2
+        page.mouse.click(cx, cy)
+        print(f"   已鼠标点击编辑按钮({round(cx)},{round(cy)})")
+
+        # 弹窗在 micro 子应用 frame 里，轮询等"确认"按钮可见
+        micro = _form_frame(page)
+        visible = False
+        for i in range(15):
+            time.sleep(1)
+            try:
+                st = _find_confirm_btn(micro)
+                if st["found"] and st["visible"]:
+                    visible = True
+                    print(f"   封面弹窗确认按钮已可见（{i}秒）")
+                    break
+            except Exception:
+                pass
+        if not visible:
+            print("⚠️ 确认按钮未出现或不可见，跳过封面")
+            return
+
+        # JS 点击确认按钮（wujie 子应用内 locator 失效，用 evaluate 触发原生 click）
+        clicked = micro.evaluate('''
+            (() => {
+                const btns = Array.from(document.querySelectorAll('button'));
+                const b = btns.find(x => x.innerText.trim() === '确认' && x.className.includes('primary'))
+                        || btns.find(x => x.innerText.trim() === '确认');
+                if (!b) return false;
+                b.scrollIntoView({block: 'center'});
+                b.click();
+                return true;
+            })()
+        ''')
+        print(f"   已点击确认（JS click={clicked}）")
+
+        # 等弹窗关闭：确认按钮变回不可见
+        for i in range(10):
+            time.sleep(1)
+            try:
+                st = _find_confirm_btn(micro)
+                if not st["found"] or not st["visible"]:
+                    print(f"   弹窗已关闭（{i}秒）")
+                    break
+            except Exception:
+                pass
+        time.sleep(1)
+        print("✅ 封面已设")
+    except Exception as e:
+        print(f"   封面设置失败: {e}")
+        try:
+            page.keyboard.press("Escape")
+            time.sleep(1)
+        except Exception:
+            pass
+
+
+def fill_description(page: Page, title: str = "", tags: list = None):
+    """视频号：标题和话题都写进「视频描述」同一个框，标题在前、话题在后。
+
+    短标题留空不填（工作台不使用该字段）。
+    """
+    tag_text = " ".join(
+        f"#{str(t).strip().lstrip('#')}" for t in (tags or []) if str(t).strip()
+    )
+    full_text = " ".join(x for x in [(title or "").strip(), tag_text] if x)
+    if not full_text:
+        print("✏️  无标题与话题，跳过")
+        return
+    print(f"✏️  填视频描述（标题+话题）: {full_text[:40]}...")
+    try:
+        desc_input = page.locator("textarea[placeholder*='添加描述'], div[placeholder*='添加描述'], [data-placeholder*='添加描述']").first
+        desc_input.click()
+        desc_input.fill(full_text)
+        print("✅ 视频描述已填（标题在前，话题在后）")
+    except Exception as e:
+        print(f"   描述填写失败: {e}")
+
+
+def _js_click_exact_text(frame, selector: str, text: str) -> bool:
+    """在指定 frame 内按「文本完全相等」点击元素（避免命中"不定时"）。"""
+    try:
+        return bool(frame.evaluate(
+            """([sel, txt]) => {
+                const els = Array.from(document.querySelectorAll(sel));
+                const el = els.find(x => ((x.innerText || x.textContent || '').trim()) === txt);
+                if (!el) return false;
+                el.click();
+                return true;
+            }""",
+            [selector, text],
+        ))
+    except Exception:
+        return False
+
+
+def _find_schedule_input(page: Page):
+    """定位「发表时间」输入框：优先 placeholder，退化为按当前值格式匹配。"""
+    loc = page.locator("input[placeholder*='发表时间'], input[placeholder*='请选择']").first
+    if loc.count() > 0:
+        return loc
+
+    handle = page.evaluate_handle(
+        """() => {
+            const inputs = Array.from(document.querySelectorAll('input'));
+            return inputs.find(i => /^\\d{4}-\\d{2}-\\d{2}/.test(i.value || '')) || null;
+        }"""
+    )
+    element = handle.as_element()
+    return element
+
+
+def _eval_any(page: Page, micro, script: str, arg=None):
+    """视频号控件可能在 micro 子应用 frame，也可能在主 frame，两边都试。"""
+    for frame in (micro, page.main_frame):
+        try:
+            return frame.evaluate(script, arg)
+        except Exception:
+            continue
+    return None
+
+
+def _read_schedule_value(page: Page, micro) -> str:
+    """读取「发表时间」当前值（该输入框只读，只能由选择器写入）。"""
+    value = _eval_any(page, micro, """() => {
+        const inputs = Array.from(document.querySelectorAll('input'));
+        const el = inputs.find(i => /^\\d{4}-\\d{2}-\\d{2}/.test(i.value || ''));
+        return el ? el.value : '';
+    }""")
+    return (value or "").strip()
+
+
+def _open_schedule_panel(page: Page, micro) -> bool:
+    """点击「发表时间」输入框，展开日历+时间面板。"""
+    opened = _eval_any(page, micro, """() => {
+        const inputs = Array.from(document.querySelectorAll('input'));
+        const el = inputs.find(i => /^\\d{4}-\\d{2}-\\d{2}/.test(i.value || ''));
+        if (!el) return false;
+        el.scrollIntoView({block: 'center'});
+        el.click();
+        el.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+        el.dispatchEvent(new MouseEvent('mouseup', {bubbles: true}));
+        return true;
+    }""")
+    return bool(opened)
+
+
+def _click_calendar_day(page: Page, micro, day: str) -> bool:
+    """点日历中的目标日期；返回是否点击到了候选格。"""
+    return bool(_eval_any(page, micro, """(day) => {
+        const wanted = String(parseInt(day, 10));
+        const cells = Array.from(document.querySelectorAll(
+            '[class*="picker"] td, [class*="picker"] [class*="day"], [class*="calendar"] td'
+        ));
+        const hit = cells.find(x => {
+            const txt = (x.innerText || x.textContent || '').trim();
+            const cls = (x.className || '').toString().toLowerCase();
+            if (txt !== wanted) return false;
+            if (/disabled|prev|next|other|grey|gray/.test(cls)) return false;
+            return true;
+        });
+        if (!hit) return false;
+        hit.scrollIntoView({block: 'center'});
+        hit.click();
+        return true;
+    }""", day))
+
+
+def _click_time_part(page: Page, micro, column: str, value: str) -> bool:
+    """在时/分滚动列里点选目标值。column: 'hour' | 'minute'。"""
+    return bool(_eval_any(page, micro, """([col, val]) => {
+        // 时/分两列：根据列内文本集合判断（时 00-23，分 00-59），用位置区分
+        const cols = Array.from(document.querySelectorAll('[class*="time"] [class*="column"], [class*="picker"] ul'));
+        const items = Array.from(document.querySelectorAll('[class*="picker"] li, [class*="time"] li'));
+        const pool = items.length ? items : cols.flatMap(c => Array.from(c.children));
+        const candidates = pool.filter(x => (x.innerText || '').trim() === val);
+        if (candidates.length === 0) return false;
+        // 时分两列时，候选可能重复；按列左右位置选
+        if (candidates.length > 1) {
+            candidates.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+            const pick = col === 'hour' ? candidates[0] : candidates[candidates.length - 1];
+            pick.click();
+            return true;
+        }
+        candidates[0].click();
+        return true;
+    }""", [column, value]))
+
+
+def set_scheduled(page: Page, scheduled_at: str = None):
+    """视频号定时发表（全部靠点选，输入框只读）。
+
+    实测结构：
+      - 「定时 / 不定时」单选框
+      - 选「定时」后出现只读的「发表时间」输入框，点开才有日历
+      - 日历：年月标题 + 日期网格（上下月格子置灰）
+      - 「时间」框点开是时/分两列滚动选择
+    每一步都用回读校验；任何一步没成功就抛错中止，绝不静默立即发表。
+    """
+    if not scheduled_at:
+        print("📅 不定时（立即发表）")
+        return
+
+    target = scheduled_at.strip()[:16]          # YYYY-MM-DD HH:MM
+    date_part, _, hm = target.partition(" ")
+    year, month, day = date_part.split("-")
+    hour, minute = hm.split(":")
+    print(f"📅  设为定时发表: {target}")
+    _scroll_page_to_bottom(page)
+    time.sleep(0.8)
+    micro = _form_frame(page)
+
+    # 1) 选「定时」
+    clicked = (
+        _js_click_exact_text(page.main_frame, "label, span, div", "定时")
+        or _js_click_exact_text(micro, "label, span, div", "定时")
+    )
+    if not clicked:
+        raise RuntimeError("视频号：未找到「定时」选项，已中止以免立即发表")
+    time.sleep(2)
+
+    # 2) 展开日历
+    if not _open_schedule_panel(page, micro):
+        raise RuntimeError("视频号：未找到「发表时间」输入框")
+    time.sleep(1.5)
+
+    # 3) 翻到目标月份（最多前后各 2 个月）
+    delta = (int(year) - 2026) * 12 + (int(month) - 1)  # 仅用于估算方向，实际按标题校正
+    for _ in range(3):
+        header = _eval_any(page, micro, """() => {
+            const el = document.querySelector('[class*="picker"] [class*="title"], [class*="picker"] [class*="header"]');
+            return el ? (el.innerText || '').trim() : '';
+        }""") or ""
+        if f"{year}年" in header.replace(" ", "") and f"{int(month)}月" in header.replace(" ", ""):
+            break
+        # 标题里的月份小于目标 → 点下个月箭头
+        step_next = True
+        digits = "".join(ch for ch in header if ch.isdigit())
+        if len(digits) >= 6:
+            cur_y, cur_m = int(digits[:4]), int(digits[4:6])
+            step_next = (int(year), int(month)) > (cur_y, cur_m)
+        arrow = _eval_any(page, micro, """(next) => {
+            const sel = next
+                ? '[class*="picker"] [class*="next"], [class*="picker"] [class*="arrow-right"]'
+                : '[class*="picker"] [class*="prev"], [class*="picker"] [class*="arrow-left"]';
+            const el = document.querySelector(sel);
+            if (!el) return false;
+            el.click();
+            return true;
+        }""", step_next)
+        if not arrow:
+            break
+        time.sleep(0.8)
+
+    # 4) 点日期；点完回读校验，不对就换下一个候选
+    picked = False
+    for _ in range(3):
+        _click_calendar_day(page, micro, day)
+        time.sleep(1)
+        if _read_schedule_value(page, micro).startswith(date_part):
+            picked = True
+            break
+    if not picked:
+        raise RuntimeError(f"视频号：未能选中日期 {date_part}（当前 {_read_schedule_value(page, micro)!r}）")
+    print(f"   已选日期 {date_part}")
+
+    # 5) 设置时间：点开时间框后逐列选择
+    time.sleep(1)
+    _eval_any(page, micro, """() => {
+        const inputs = Array.from(document.querySelectorAll('input'));
+        const el = inputs.find(i => /^\\d{1,2}:\\d{2}/.test(i.value || ''));
+        if (el) { el.scrollIntoView({block: 'center'}); el.click(); return true; }
+        return false;
+    }""")
+    time.sleep(1.2)
+    _click_time_part(page, micro, "hour", hour)
+    time.sleep(0.8)
+    _click_time_part(page, micro, "minute", minute)
+    time.sleep(1)
+
+    # 关键：视频号没有确认按钮，必须点页面空白处让选择生效
+    _confirm_by_blank_click(page)
+    time.sleep(1)
+
+    # 6) 最终回读校验
+    final_value = _read_schedule_value(page, micro)
+    if not final_value.startswith(target[:16]):
+        raise RuntimeError(f"视频号定时校验失败（当前 {final_value!r}，期望 {target}）")
+    print(f"✅ 视频号定时已设为 {final_value}")
+
+
+def _scroll_page_to_bottom(page: Page) -> None:
+    """视频号发表页的内容区有自己的滚动容器（不是 body），
+    必须找到真正可滚动的元素再滚，否则 scrollTo 无效。"""
+    script = """() => {
+        const done = [];
+        const all = Array.from(document.querySelectorAll('*'));
+        for (const el of all) {
+            const style = getComputedStyle(el);
+            const scrollable = /(auto|scroll)/.test(style.overflowY);
+            if (!scrollable) continue;
+            if (el.scrollHeight - el.clientHeight < 40) continue;
+            el.scrollTop = el.scrollHeight;
+            done.push({tag: el.tagName, cls: (el.className || '').toString().slice(0, 40)});
+        }
+        // 兜底：常规文档滚动
+        [document.scrollingElement, document.documentElement, document.body]
+            .filter(Boolean)
+            .forEach(el => { try { el.scrollTop = el.scrollHeight; } catch (e) {} });
+        return done.length;
+    }"""
+    for frame in page.frames:
+        try:
+            frame.evaluate(script)
+        except Exception:
+            continue
+    time.sleep(1.2)
+
+
+def _form_frame(page: Page):
+    """发表页表单在 /micro/ 子应用 frame 内，按钮和单选都在这个 frame 里。"""
+    candidates = [f for f in page.frames if "/micro/" in (f.url or "")]
+    for frame in candidates:
+        try:
+            has_publish = frame.evaluate("""() => Array.from(document.querySelectorAll('button'))
+                .some(b => (b.innerText || '').trim() === '发表')""")
+            if has_publish:
+                return frame
+        except Exception:
+            continue
+    return candidates[0] if candidates else page.main_frame
+
+
+def _preflight_state(page: Page) -> dict:
+    frame = _form_frame(page)
+    return frame.evaluate("""() => {
+        const text = document.body.innerText || '';
+        const radio = (label) => {
+            const els = Array.from(document.querySelectorAll('label, span, div'))
+                .filter(el => (el.innerText || '').trim() === label);
+            for (const el of els) {
+                const input = el.querySelector ? el.querySelector('input') : null;
+                if (input) return input.checked;
+                let p = el;
+                for (let i = 0; i < 3 && p; i += 1, p = p.parentElement) {
+                    const inp = p.querySelector && p.querySelector('input');
+                    if (inp) return inp.checked;
+                }
+                if (/checked|active|selected/.test(el.className || '')) return true;
+            }
+            return null;
+        };
+        const inputs = Array.from(document.querySelectorAll('input'));
+        const scheduleInput = inputs.find(i => /^\\d{4}-\\d{2}-\\d{2}/.test(i.value || ''));
+        return {
+            videoReady: text.includes('删除') || text.includes('封面预览'),
+            coverReady: text.includes('封面预览') || text.includes('编辑'),
+            text,
+            scheduleValue: scheduleInput ? scheduleInput.value : '',
+            untimedChecked: radio('不定时'),
+            timedChecked: radio('定时'),
+        };
+    }""")
+
+
+def _preflight_failures(state: dict, title: str, tags: list, scheduled_at: str) -> list:
+    failed = []
+    text = state.get("text") or ""
+    if not state.get("videoReady"):
+        failed.append("视频已上传")
+    if not state.get("coverReady"):
+        failed.append("封面已设置")
+    if not title or title.strip() not in text:
+        failed.append("标题已写入描述")
+    if any(str(t).lstrip('#') and str(t).lstrip('#') not in text for t in (tags or [])):
+        failed.append("标签已写入描述")
+    if scheduled_at:
+        if state.get("timedChecked") is not True:
+            failed.append("已选定时")
+        elif (state.get("scheduleValue") or "")[:16] != scheduled_at[:16]:
+            failed.append("定时时间正确")
+    elif state.get("untimedChecked") is not True:
+        failed.append("已选不定时")
+    return failed
+
+
+def preflight_check(
+    page: Page,
+    title: str,
+    tags: list,
+    scheduled_at: str = None,
+    repairs: dict = None,
+    max_rounds: int = 3,
+) -> None:
+    """发表前复核：先自动修正，再复核，修不好才判失败。"""
+    print("🔎 发表前检查")
+    repairs = repairs or {}
+    failed = []
+    for round_index in range(1, max_rounds + 1):
+        state = _preflight_state(page)
+        failed = _preflight_failures(state, title, tags or [], scheduled_at)
+
+        if not failed:
+            for name in ("视频已上传", "封面已设置", "标题已写入描述", "标签已写入描述",
+                         "已选定时", "定时时间正确", "已选不定时"):
+                print(f"   ✅ {name}")
+            print("✅ 发表前检查全部通过")
+            return
+
+        print(f"   ❌ 第 {round_index} 轮未通过：{'、'.join(failed)}")
+        if round_index == max_rounds:
+            break
+
+        attempted = False
+        for name in list(failed):
+            repair = repairs.get(name)
+            if not repair:
+                continue
+            attempted = True
+            print(f"   🔧 自动修正：{name}")
+            try:
+                repair()
+                time.sleep(1.5)
+            except Exception as e:
+                print(f"      修正失败: {e}")
+
+        if not attempted:
+            raise RuntimeError("发表前检查未通过且无法自动修正：" + "、".join(failed))
+        time.sleep(2)
+
+    raise RuntimeError("发表前检查未通过：" + "、".join(failed))
+
+def publish(page: Page):
+    """点发表按钮，等跳回列表页。未确认成功必须抛错，绝不能静默算成功。"""
+    print("🚀  点发表...")
+    frame = _form_frame(page)
+
+    # 内容区自带滚动容器，先滚到底
+    _scroll_page_to_bottom(page)
+    time.sleep(1)
+
+    clicked = False
+    # 优先真实鼠标点击（最接近人工操作）
+    try:
+        loc = frame.locator("button:has-text('发表')")
+        for i in range(loc.count()):
+            b = loc.nth(i)
+            try:
+                if not b.is_visible():
+                    continue
+                b.scroll_into_view_if_needed(timeout=5000)
+                time.sleep(0.3)
+                b.click(timeout=10000)
+                clicked = True
+                break
+            except Exception:
+                continue
+    except Exception:
+        clicked = False
+
+    # 兜底：JS 直接触发点击
+    if not clicked:
+        clicked = bool(frame.evaluate("""() => {
+            const btns = Array.from(document.querySelectorAll('button')).filter(b => {
+                const t = (b.innerText || '').trim();
+                if (t !== '发表' && t !== '发布') return false;
+                const r = b.getBoundingClientRect();
+                return b.offsetParent !== null && r.width > 0 && r.height > 0 && !b.disabled;
+            });
+            if (btns.length === 0) return false;
+            const btn = btns[btns.length - 1];
+            btn.scrollIntoView({block: 'center'});
+            btn.click();
+            return true;
+        }"""))
+
+    if not clicked:
+        raise RuntimeError("视频号：未找到可点击的「发表」按钮")
+
+    # 等跳回列表
+    for i in range(30):
+        time.sleep(2)
+        try:
+            if "/post/list" in page.url:
+                print(f"✅ 已跳回列表页，发表成功 ({page.url})")
+                return
+            if page.locator("text=已发表").count() > 0:
+                print("✅ 检测到'已发表'提示")
+                return
+        except Exception:
+            pass
+        print(f"   等待发表... ({i+1}/30)")
+
+    try:
+        current = page.url
+    except Exception:
+        current = ""
+    raise RuntimeError(f"视频号：未确认发表成功（当前 {current}）")
+
+
+def run(video_path: str, title: str = "", description: str = "", tags: list = None, scheduled_at: str = None, drill: bool = False, profile_dir: str = None):
+    pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
+    try:
+        ensure_login(page)
+        upload_video(page, video_path)
+        set_cover(page)
+        fill_description(page, title, tags)
+        set_scheduled(page, scheduled_at)
+        # 发表前停留 5 秒复核：视频/封面/描述/定时都要正确
+        print("⏸  停留 5 秒复核设置...")
+        for remain in range(5, 0, -1):
+            print(f"   倒计时 {remain}")
+            time.sleep(1)
+        preflight_check(
+            page, title, tags or [], scheduled_at,
+            repairs={
+                "封面已设置": lambda: set_cover(page),
+                "标题已写入描述": lambda: fill_description(page, title, tags),
+                "标签已写入描述": lambda: fill_description(page, title, tags),
+                "已选定时": lambda: set_scheduled(page, scheduled_at),
+                "定时时间正确": lambda: set_scheduled(page, scheduled_at),
+                "已选不定时": lambda: set_scheduled(page, None),
+            },
+        )
+        if drill:
+            print("\n🧪 演练模式：已完成上传与填写，跳过发表按钮")
+            time.sleep(3)
+            return
+        publish(page)
+
+        print("\n✅ 视频号流程完成，15秒后关闭...")
+        time.sleep(15)
+    finally:
+        # 浏览器可能已被手动关闭，关闭失败不应判任务失败
+        try:
+            context.close()
+        except Exception as e:
+            print(f"   关闭浏览器时出错（可忽略）: {e}")
+        try:
+            pw.stop()
+        except Exception:
+            pass
+
+
+if __name__ == "__main__":
+    video = r"D:\工作\客户成功资料\良策内部项目\吕总IP\成品数字人\测试视频.mp4"
+    run(
+        video_path=video,
+        description="自动化程序测试-请忽略 #AI出海",
+        tags=["AI出海"],
+    )

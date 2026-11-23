@@ -1,0 +1,158 @@
+"""
+任务执行器：把本地任务分发给抖音/视频号发布模块，回写本地终态；
+若任务来自云端（带 cloud_id），同时把结果回写云端工作台。
+"""
+import json
+import sys
+import traceback
+from publish import douyin, sph
+from agent import task_store
+from agent.cloud_client import CloudClient
+
+
+# 当前正在执行的云端任务号；发布模块里的 print 会自动挂到这条任务上
+CURRENT = {"cloud_id": None}
+
+
+class CloudLogTee:
+    """把 stdout/stderr 的每一行同时回传工作台，保证网页日志看得到每一步。
+
+    发布模块大量使用 print，逐个改成 _log 不现实；这里做统一的管道分流。
+    """
+
+    def __init__(self, stream):
+        self._stream = stream
+        self._buf = ""
+
+    def write(self, text):
+        try:
+            self._stream.write(text)
+        except Exception:
+            pass
+        self._buf += text
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            self._push(line)
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+
+    def _push(self, line):
+        message = (line or "").strip()
+        cloud_id = CURRENT.get("cloud_id")
+        if not message or not cloud_id:
+            return
+        try:
+            CloudClient().report_log(cloud_id, message)
+        except Exception:
+            pass
+
+
+def install_cloud_log():
+    if not isinstance(sys.stdout, CloudLogTee):
+        sys.stdout = CloudLogTee(sys.stdout)
+    if not isinstance(sys.stderr, CloudLogTee):
+        sys.stderr = CloudLogTee(sys.stderr)
+
+
+def _is_login_error(err: str) -> bool:
+    keywords = ("扫码", "登录", "login", "登录态", "超时")
+    return any(k in err for k in keywords)
+
+
+def _is_transient_error(err: str) -> bool:
+    """浏览器被关闭、网络抖动、超时这类可自愈的问题。"""
+    keys = (
+        "TargetClosedError", "TargetClosed", "ERR_NAME_NOT_RESOLVED", "ERR_CONNECTION",
+        "TimeoutError", "Timeout", "net::", "ConnectionReset", "browser has been closed",
+        "浏览器已被关闭", "连接已断开",
+    )
+    return any(k in err for k in keys)
+
+
+def _log(task: dict, message: str, level: str = "info"):
+    """只负责打印。回传由 CloudLogTee 统一处理，避免重复上报两条。"""
+    print(f"   {message}")
+
+
+def _report_cloud(task: dict, status: str, result: dict = None, failure_reason: str = None):
+    """云端任务结果回写；本地手动任务无 cloud_id 则跳过。回写失败不影响本地终态。"""
+    cloud_id = task.get("cloud_id")
+    if not cloud_id:
+        return
+    try:
+        CloudClient().report_result(cloud_id, status, result=result, failure_reason=failure_reason)
+        print(f"   ✅ 云端结果已回写: {status}")
+    except Exception as e:
+        print(f"   ⚠️ 云端回写失败: {e}")
+
+
+def execute_task(task: dict) -> dict:
+    """执行单个任务，回写终态。返回结果 dict。"""
+    platform = task["platform"]
+    account_id = task.get("account_id") or None
+    profile_dir = task.get("profile_dir") or None
+    drill = bool(task.get("drill"))
+    print(f"\n=== 开始执行任务 {task['id']} [{platform}] drill={drill} ===")
+    CURRENT["cloud_id"] = task.get("cloud_id")
+    _log(task, f"开始执行 {platform}（演练={drill}）")
+    try:
+        if platform == "douyin":
+            douyin.run(
+                video_path=task["video_path"],
+                title=task.get("title") or "",
+                description=task.get("description") or "",
+                tags=json.loads(task.get("tags") or "[]"),
+                private=bool(task.get("private", 1)),
+                scheduled_at=task.get("scheduled_at"),
+                drill=drill,
+                profile_dir=profile_dir,
+            )
+        elif platform == "sph":
+            sph.run(
+                video_path=task["video_path"],
+                title=task.get("title") or "",
+                tags=json.loads(task.get("tags") or "[]"),
+                scheduled_at=task.get("scheduled_at"),
+                drill=drill,
+                profile_dir=profile_dir,
+            )
+        else:
+            raise ValueError(f"未知平台: {platform}")
+
+        task_store.mark_success(task["id"], {"platform": platform})
+        # 设置了定时就回写 scheduled，让工作台显示「已设定时」而不是「已发布」
+        final_status = "scheduled" if task.get("scheduled_at") else "success"
+        _log(task, f"{platform} 执行完成，状态={final_status}")
+        _report_cloud(task, final_status, result={"workTitle": task.get("title") or ""})
+        print(f"=== 任务 {task['id']} 执行成功 ===")
+        return {"status": "success"}
+
+    except Exception as e:
+        err = f"{type(e).__name__}: {e}"
+        traceback.print_exc()
+        waiting = _is_login_error(err)
+        transient = _is_transient_error(err)
+        attempts = int(task.get("retry_count") or 0)
+
+        # 临时性故障（浏览器被关、网络抖动、超时）自动重排队一次，
+        # 让整批任务无人值守继续跑；逻辑性失败（登录失效、检查不通过）不重试。
+        if transient and not waiting and attempts < 1:
+            task_store.requeue(task["id"], err)
+            _log(task, f"{platform} 临时故障，已自动重新排队（第 {attempts + 1} 次）", level="warn")
+            _report_cloud(task, "pending", failure_reason=None)
+            print(f"=== 任务 {task['id']} 临时故障，自动重排队 ===")
+            return {"status": "retry"}
+
+        task_store.mark_failed(task["id"], err, waiting_login=waiting)
+        cloud_status = "pending_qr" if waiting else "failed"
+        _log(task, f"{platform} 失败：{err}", level="error")
+        _report_cloud(task, cloud_status, failure_reason=err)
+        print(f"=== 任务 {task['id']} 失败 ({'待扫码' if waiting else '失败'}) ===")
+        return {"status": "failed", "error": err, "waiting_login": waiting}
+    finally:
+        # 任务结束就解绑，避免后续日志串到这条任务上
+        CURRENT["cloud_id"] = None

@@ -1,0 +1,48 @@
+{
+  "id": "content_review_analysis_1",
+  "pluginKey": "@official-plugins/ai-text-to-json",
+  "pluginVersion": "1.0.26",
+  "name": "内容复盘分析助手",
+  "description": "基于发布数据指标（播放量、点赞、评论、涨粉、完播率、爆款数）生成真实复盘结论，输出总结、洞察和优化建议。",
+  "icon": "",
+  "paramsSchema": {
+    "type": "object",
+    "properties": {
+      "publish_data": {
+        "type": "string",
+        "description": "发布数据指标，包含播放量、点赞、评论、涨粉、完播率、爆款数等数据"
+      }
+    },
+    "required": [
+      "publish_data"
+    ]
+  },
+  "formValue": {
+    "prompt": "你是一位资深的新媒体运营复盘分析师，擅长从数据中挖掘深层原因并给出可落地的优化建议。\n\n请根据以下发布数据指标进行深度复盘分析：\n{{input.publish_data}}\n\n分析要求：\n1. 基于真实数据进行客观分析，不编造数据，不夸大结论\n2. 从播放量、点赞、评论、涨粉、完播率、爆款数等多维度综合评估\n3. 识别数据亮点和问题点，分析背后的可能原因\n4. 洞察要有深度，不能停留在表面描述\n5. 建议要具体可执行，有针对性\n\n输出格式说明：\n- summary：整体复盘总结（200-300字），概括本期整体表现、核心亮点和主要问题\n- insights：洞察发现数组（3-5条），每条为一个独立的发现或规律总结\n- suggestions：下一步优化建议数组（3-5条），每条为一个具体可执行的优化方向",
+    "jsonStructure": [
+      {
+        "name": "summary",
+        "paramType": "String",
+        "paramDescription": "整体复盘总结，200-300字，概括本期整体表现、核心亮点和主要问题"
+      },
+      {
+        "name": "insights",
+        "paramType": "Array",
+        "paramDescription": "洞察发现数组，3-5条，items schema: {string}，每条为一个独立的发现或规律总结"
+      },
+      {
+        "paramDescription": "下一步优化建议数组，3-5条，items schema: {string}，每条为一个具体可执行的优化方向",
+        "name": "suggestions",
+        "paramType": "Array"
+      }
+    ],
+    "modelID": "2015",
+    "modelParams": {
+      "maxTokens": 8192,
+      "temperature": 0.5
+    }
+  },
+  "createdAt": 1793608852249,
+  "updatedAt": 1793608852249,
+  "createdBy": 7594363511598271710
+}

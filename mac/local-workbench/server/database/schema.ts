@@ -1,0 +1,858 @@
+/* eslint-disable */
+/** auto generated, do not edit */
+import { sql } from 'drizzle-orm';
+import { boolean, date, foreignKey, index, integer, jsonb, numeric, pgTable, text, uniqueIndex, uuid, varchar, customType } from "drizzle-orm/pg-core"
+
+export const customTimestamptz = customType<{
+  data: Date;
+  driverData: string;
+  config: { precision?: number };
+}>({
+  dataType(config) {
+    const precision = typeof config?.precision !== 'undefined'
+      ? ` (${config.precision})`
+      : '';
+    return `timestamptz${precision}`;
+  },
+  toDriver(value: Date | string | number) {
+    if (value == null) return value as any;
+    if (typeof value === 'number') return new Date(value).toISOString();
+    if (typeof value === 'string') return value;
+    if (value instanceof Date) return value.toISOString();
+    throw new Error('Invalid timestamp value');
+  },
+  fromDriver(value: string | Date): Date {
+    if (value instanceof Date) return value;
+    return new Date(value);
+  },
+});
+
+export const userProfile = customType<{
+  data: string;
+  driverData: string;
+}>({
+  dataType() {
+    return 'user_profile';
+  },
+  toDriver(value: string) {
+    return sql`ROW(${value})::user_profile`;
+  },
+  fromDriver(value: string) {
+    const [userId] = value.slice(1, -1).split(',');
+    return userId.trim();
+  },
+});
+
+export type FileAttachment = {
+  bucket_id: string;
+  file_path: string;
+};
+
+export const fileAttachment = customType<{
+  data: FileAttachment;
+  driverData: string;
+}>({
+  dataType() {
+    return 'file_attachment';
+  },
+  toDriver(value: FileAttachment) {
+    return sql`ROW(${value.bucket_id},${value.file_path})::file_attachment`;
+  },
+  fromDriver(value: string): FileAttachment {
+    const [bucketId, filePath] = value.slice(1, -1).split(',');
+    return { bucket_id: bucketId.trim(), file_path: filePath.trim() };
+  },
+});
+
+export function escapeLiteral(str: string): string {
+  return "'" + str.replace(/'/g, "''") + "'";
+}
+
+export const userProfileArray = customType<{
+  data: string[];
+  driverData: string;
+}>({
+  dataType() {
+    return 'user_profile[]';
+  },
+  toDriver(value: string[]) {
+    if (!value || value.length === 0) {
+      return sql`'{}'::user_profile[]`;
+    }
+    const elements = value.map(id => `ROW(${escapeLiteral(id)})::user_profile`).join(',');
+    return sql.raw(`ARRAY[${elements}]::user_profile[]`);
+  },
+  fromDriver(value: string): string[] {
+    if (!value || value === '{}') return [];
+    const inner = value.slice(1, -1);
+    const matches = inner.match(/\([^)]*\)/g) || [];
+    return matches.map(m => m.slice(1, -1).split(',')[0].trim());
+  },
+});
+
+export const fileAttachmentArray = customType<{
+  data: FileAttachment[];
+  driverData: string;
+}>({
+  dataType() {
+    return 'file_attachment[]';
+  },
+  toDriver(value: FileAttachment[]) {
+    if (!value || value.length === 0) {
+      return sql`'{}'::file_attachment[]`;
+    }
+    const elements = value.map(f =>
+      `ROW(${escapeLiteral(f.bucket_id)},${escapeLiteral(f.file_path)})::file_attachment`
+    ).join(',');
+    return sql.raw(`ARRAY[${elements}]::file_attachment[]`);
+  },
+  fromDriver(value: string): FileAttachment[] {
+    if (!value || value === '{}') return [];
+    const inner = value.slice(1, -1);
+    const matches = inner.match(/\([^)]*\)/g) || [];
+    return matches.map(m => {
+      const [bucketId, filePath] = m.slice(1, -1).split(',');
+      return { bucket_id: bucketId.trim(), file_path: filePath.trim() };
+    });
+  },
+});
+
+export const accountLoginStatus = pgTable("account_login_status", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id"),
+  platform: varchar("platform", { length: 20 }).notNull().default('douyin'),
+  status: varchar("status", { length: 20 }).notNull().default('unknown'),
+  detectedAt: customTimestamptz("detected_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  remark: text("remark"),
+  // 该账号在该平台使用的独立浏览器 profile 目录，避免与其他账号串号
+  profileDir: varchar("profile_dir", { length: 255 }),
+  // 网页端点击「登录检测」后置为 true，本地代理下次轮询时执行检测并清除
+  checkRequested: boolean("check_requested").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  uniqueIndex("idx_account_login_status_account_platform").on(table.accountId, table.platform),
+  index("idx_account_login_status_platform").on(table.platform),
+  index("idx_account_login_status_status").on(table.status),
+]);
+
+/** 本地采集任务队列：工作台发起，本地代理用登录态执行。 */
+export const reviewCollectJobs = pgTable("review_collect_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  platform: varchar("platform", { length: 20 }).notNull().default('douyin'),
+  mode: varchar("mode", { length: 20 }).notNull().default('full'),
+  rangeStart: date("range_start"),
+  rangeEnd: date("range_end"),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  message: text("message").notNull().default(''),
+  logs: jsonb("logs").notNull().default([]),
+  postsAdded: integer("posts_added").notNull().default(0),
+  postsUpdated: integer("posts_updated").notNull().default(0),
+  claimedAt: customTimestamptz("claimed_at", { precision: 3 }),
+  startedAt: customTimestamptz("started_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  finishedAt: customTimestamptz("finished_at", { precision: 3 }),
+}, (table) => [
+  index("idx_review_collect_jobs_status").on(table.status, table.startedAt),
+]);
+
+/** 采集任务记录：用于展示进度与历史日志。 */
+export const reviewSyncJobs = pgTable("review_sync_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  platform: varchar("platform", { length: 20 }).notNull(),
+  rangeStart: date("range_start"),
+  rangeEnd: date("range_end"),
+  status: varchar("status", { length: 20 }).notNull().default('running'),
+  phase: varchar("phase", { length: 40 }).notNull().default(''),
+  message: text("message").notNull().default(''),
+  logs: jsonb("logs").notNull().default([]),
+  postsFetched: integer("posts_fetched").notNull().default(0),
+  postsInRange: integer("posts_in_range").notNull().default(0),
+  postsAdded: integer("posts_added").notNull().default(0),
+  postsSkipped: integer("posts_skipped").notNull().default(0),
+  cost: numeric("cost", { precision: 10, scale: 4 }),
+  startedAt: customTimestamptz("started_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  finishedAt: customTimestamptz("finished_at", { precision: 3 }),
+}, (table) => [
+  index("idx_review_sync_jobs_account").on(table.accountId, table.startedAt),
+]);
+
+/** 第三方数据 API 配置（单行）。 */
+export const reviewApiConfig = pgTable("review_api_config", {
+  id: varchar("id", { length: 32 }).primaryKey().default('default'),
+  provider: varchar("provider", { length: 40 }).notNull().default('guaikei'),
+  baseUrl: text("base_url").notNull().default(''),
+  token: text("token").notNull().default(''),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+});
+
+/** 采集到的作品数据。 */
+export const accountPosts = pgTable("account_posts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  platform: varchar("platform", { length: 20 }).notNull(),
+  platformPostId: varchar("platform_post_id", { length: 128 }).notNull(),
+  title: text("title").notNull().default(''),
+  content: text("content").notNull().default(''),
+  tags: varchar("tags", { length: 80 }).array().notNull().default([]),
+  coverUrl: text("cover_url"),
+  publishedAt: customTimestamptz("published_at", { precision: 6 }),
+  plays: integer("plays").notNull().default(0),
+  likes: integer("likes").notNull().default(0),
+  comments: integer("comments").notNull().default(0),
+  shares: integer("shares").notNull().default(0),
+  collects: integer("collects").notNull().default(0),
+  topicId: uuid("topic_id"),
+  scriptId: uuid("script_id"),
+  linkStatus: varchar("link_status", { length: 20 }).notNull().default('unlinked'),
+  raw: jsonb("raw"),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("uniq_account_post").on(table.accountId, table.platform, table.platformPostId),
+  index("idx_account_posts_account").on(table.accountId, table.platform, table.publishedAt),
+]);
+
+/**
+ * 复盘模块的平台账号绑定：把「账号档案」映射到真实的抖音/视频号账号，
+ * 记录主页链接与采集到的平台侧信息。
+ */
+export const reviewAccountBindings = pgTable("review_account_bindings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  platform: varchar("platform", { length: 20 }).notNull(),
+  profileUrl: text("profile_url").notNull(),
+  platformAccountId: varchar("platform_account_id", { length: 128 }),
+  nickname: varchar("nickname", { length: 128 }),
+  avatar: text("avatar"),
+  followers: integer("followers").notNull().default(0),
+  lastSyncedAt: customTimestamptz("last_synced_at", { precision: 6 }),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("uniq_review_binding_account_platform").on(table.accountId, table.platform),
+  index("idx_review_binding_client").on(table.clientId),
+]);
+
+export const publishTaskQueue = pgTable("publish_task_queue", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id"),
+  platform: varchar("platform", { length: 20 }).notNull().default('douyin'),
+  videoPath: text("video_path").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  description: text("description").notNull(),
+  hashtags: varchar("hashtags", { length: 50 }).array().notNull().default([]),
+  visibility: varchar("visibility", { length: 20 }).notNull().default('public'),
+  scheduledTime: customTimestamptz("scheduled_time", { precision: 6 }),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  /**
+   * @type { workTitle?: string; workUrl?: string; workId?: string; extra?: Record<string, unknown> }
+   */
+  result: jsonb("result").notNull().default('{}'),
+  failureReason: text("failure_reason"),
+  // 主任务/子任务：parentId 为空表示主任务（或历史单平台任务）
+  parentId: uuid("parent_id"),
+  // 主任务记录本次要发的平台集合；子任务只用 platform 单值
+  platforms: varchar("platforms", { length: 20 }).array().notNull().default([]),
+  // 关联选题与脚本，用于发布成功后回写发布管理
+  topicId: uuid("topic_id"),
+  scriptId: uuid("script_id"),
+  // 演练模式：走完整流程但不真正点发布
+  drill: boolean("drill").notNull().default(false),
+  attempts: integer("attempts").notNull().default(0),
+  startedAt: customTimestamptz("started_at", { precision: 6 }),
+  finishedAt: customTimestamptz("finished_at", { precision: 6 }),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_publish_task_queue_status").on(table.status),
+  index("idx_publish_task_queue_platform").on(table.platform),
+  index("idx_publish_task_queue_account_id").on(table.accountId),
+  index("idx_publish_task_queue_scheduled_time").on(table.scheduledTime),
+]);
+
+export const planningDocConversationMessages = pgTable("planning_doc_conversation_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  planningId: uuid("planning_id").notNull(),
+  role: varchar("role", { length: 20 }).notNull(),
+  content: text("content").notNull(),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_planning_doc_messages_planning_id").on(table.planningId),
+  index("idx_planning_doc_messages_planning_created").on(table.planningId, table.createdAt),
+  foreignKey({
+    columns: [table.planningId],
+    foreignColumns: [planningDocuments.id],
+    name: "planning_doc_conversation_messages_planning_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const planningDocuments = pgTable("planning_documents", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  planId: uuid("plan_id").notNull(),
+  accountId: uuid("account_id").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  summary: text("summary").notNull(),
+  publishRhythm: jsonb("publish_rhythm").notNull().default('{}'),
+  stagePlans: jsonb("stage_plans").notNull().default('[]'),
+  contentCalendar: text("content_calendar").notNull(),
+  topicQuotas: jsonb("topic_quotas").notNull().default('[]'),
+  pendingItems: text("pending_items").notNull(),
+  executionNotes: text("execution_notes").notNull(),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  aiGenerated: boolean("ai_generated").notNull().default(false),
+  version: integer("version").notNull().default(1),
+  planningChainId: uuid("planning_chain_id").unique(),
+  isCurrent: boolean("is_current").notNull().default(true),
+  parentVersionId: uuid("parent_version_id"),
+  iterationNote: text("iteration_note").notNull(),
+  versionType: varchar("version_type", { length: 30 }).notNull().default('initial'),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_planning_documents_plan_id").on(table.planId),
+  index("idx_planning_documents_account_id").on(table.accountId),
+  index("idx_planning_documents_plan_created").on(table.planId, table.createdAt),
+  uniqueIndex("idx_planning_docs_chain_version").on(table.planningChainId, table.version),
+  uniqueIndex("idx_planning_docs_chain_current").on(table.planningChainId),
+  index("idx_planning_docs_plan_current").on(table.planId),
+  foreignKey({
+    columns: [table.parentVersionId],
+    foreignColumns: [planningDocuments.id],
+    name: "planning_documents_parent_version_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "planning_documents_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.planId],
+    foreignColumns: [plans.id],
+    name: "planning_documents_plan_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const accountDocuments = pgTable("account_documents", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  fileType: varchar("file_type", { length: 50 }).notNull().default('other'),
+  fileSize: integer("file_size").notNull().default(0),
+  fileUrl: text("file_url"),
+  filePath: text("file_path"),
+  bucketId: varchar("bucket_id", { length: 100 }),
+  parsedText: text("parsed_text"),
+  parseStatus: varchar("parse_status", { length: 20 }).notNull().default('pending'),
+  parseError: text("parse_error"),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_account_documents_account_id").on(table.accountId),
+  index("idx_account_documents_account_created").on(table.accountId, table.createdAt),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "account_documents_account_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const clientDocuments = pgTable("client_documents", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id").notNull(),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  fileType: varchar("file_type", { length: 50 }).notNull().default('other'),
+  fileSize: integer("file_size").notNull().default(0),
+  fileUrl: text("file_url"),
+  filePath: text("file_path"),
+  bucketId: varchar("bucket_id", { length: 100 }),
+  parsedText: text("parsed_text"),
+  parseStatus: varchar("parse_status", { length: 20 }).notNull().default('pending'),
+  parseError: text("parse_error"),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_client_documents_client_id").on(table.clientId),
+  index("idx_client_documents_client_created").on(table.clientId, table.createdAt),
+  foreignKey({
+    columns: [table.clientId],
+    foreignColumns: [clients.id],
+    name: "client_documents_client_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const planConversationMessages = pgTable("plan_conversation_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  planId: uuid("plan_id").notNull(),
+  role: varchar("role", { length: 20 }).notNull(),
+  content: text("content").notNull(),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_plan_conversation_messages_plan_id").on(table.planId),
+  index("idx_plan_conversation_messages_plan_created").on(table.planId, table.createdAt),
+  foreignKey({
+    columns: [table.planId],
+    foreignColumns: [plans.id],
+    name: "plan_conversation_messages_plan_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const reviews = pgTable("reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  publishId: uuid("publish_id"),
+  accountId: uuid("account_id").notNull(),
+  period: varchar("period", { length: 100 }).notNull(),
+  summary: text("summary").notNull(),
+  /**
+   * @type { totalViews: number; totalLikes: number; totalComments: number; totalShares: number; followersGained: number; avgCompletionRate: number; hitCount: number; contentCount: number }
+   */
+  dataAnalysis: jsonb("data_analysis").notNull().default('{}'),
+  insights: text("insights").array().notNull().default([]),
+  suggestions: text("suggestions").array().notNull().default([]),
+  aiGenerated: boolean("ai_generated").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "reviews_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.publishId],
+    foreignColumns: [publishItems.id],
+    name: "reviews_publish_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const publishItems = pgTable("publish_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  scriptId: uuid("script_id"),
+  topicId: uuid("topic_id"),
+  accountId: uuid("account_id").notNull(),
+  platforms: varchar("platforms", { length: 50 }).array().notNull().default([]),
+  scheduledTime: customTimestamptz("scheduled_time", { precision: 6 }),
+  publishedTime: customTimestamptz("published_time", { precision: 6 }),
+  status: varchar("status", { length: 50 }).notNull().default('draft'),
+  /**
+   * @type { views: number; likes: number; comments: number; shares: number; followersGained: number; completionRate: number }
+   */
+  publishData: jsonb("publish_data"),
+  // 来源发布任务，用于避免重复回写日历
+  sourceTaskId: uuid("source_task_id"),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "publish_items_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.topicId],
+    foreignColumns: [topics.id],
+    name: "publish_items_topic_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.scriptId],
+    foreignColumns: [scripts.id],
+    name: "publish_items_script_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const editingTasks = pgTable("editing_tasks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  scriptId: uuid("script_id").notNull(),
+  accountId: uuid("account_id").notNull(),
+  taskName: varchar("task_name", { length: 255 }).notNull(),
+  assignee: varchar("assignee", { length: 255 }),
+  deadline: customTimestamptz("deadline", { precision: 6 }),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  remark: text("remark"),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "editing_tasks_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.scriptId],
+    foreignColumns: [scripts.id],
+    name: "editing_tasks_script_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const materials = pgTable("materials", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  scriptId: uuid("script_id"),
+  topicId: uuid("topic_id"),
+  accountId: uuid("account_id").notNull(),
+  name: varchar("name", { length: 255 }).notNull(),
+  type: varchar("type", { length: 50 }).notNull().default('image'),
+  url: text("url"),
+  description: text("description"),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "materials_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.topicId],
+    foreignColumns: [topics.id],
+    name: "materials_topic_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.scriptId],
+    foreignColumns: [scripts.id],
+    name: "materials_script_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const scripts = pgTable("scripts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  topicId: uuid("topic_id"),
+  accountId: uuid("account_id").notNull(),
+  scriptType: varchar("script_type", { length: 50 }).notNull().default('video_on_camera'),
+  title: varchar("title", { length: 255 }).notNull(),
+  content: text("content").notNull(),
+  durationSeconds: integer("duration_seconds"),
+  shotCount: integer("shot_count"),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  aiGenerated: boolean("ai_generated").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "scripts_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.topicId],
+    foreignColumns: [topics.id],
+    name: "scripts_topic_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const topics = pgTable("topics", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  contentPlanId: uuid("content_plan_id"),
+  accountId: uuid("account_id").notNull(),
+  title: varchar("title", { length: 255 }).notNull(),
+  contentFormat: varchar("content_format", { length: 50 }).notNull().default('video_on_camera'),
+  coreHook: text("core_hook").notNull(),
+  suggestedPublishTime: customTimestamptz("suggested_publish_time", { precision: 6 }),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  aiGenerated: boolean("ai_generated").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "topics_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.contentPlanId],
+    foreignColumns: [contentPlans.id],
+    name: "topics_content_plan_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const contentPlans = pgTable("content_plans", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  planId: uuid("plan_id").notNull(),
+  accountId: uuid("account_id").notNull(),
+  stageName: varchar("stage_name", { length: 255 }).notNull(),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
+  contentQuota: integer("content_quota").notNull().default(0),
+  /**
+   * @type { format: string; count: number; ratio: number }[]
+   */
+  contentMix: jsonb("content_mix").notNull().default('[]'),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "content_plans_account_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.planId],
+    foreignColumns: [plans.id],
+    name: "content_plans_plan_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const plans = pgTable("plans", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  title: varchar("title", { length: 255 }).notNull(),
+  goal: text("goal").notNull(),
+  /**
+   * @type { name: string; duration: string; focus: string; contentCount: number; kpi: string }[]
+   */
+  stages: jsonb("stages").notNull().default('[]'),
+  status: varchar("status", { length: 50 }).notNull().default('pending'),
+  aiGenerated: boolean("ai_generated").notNull().default(false),
+  summary: text("summary").notNull(),
+  /**
+   * @type { goal: string; period: string; kpi: string }
+   */
+  goalBreakdown: jsonb("goal_breakdown").notNull().default('{}'),
+  /**
+   * @type { wechatStrategy: string; douyinStrategy: string }
+   */
+  audiencePlatform: jsonb("audience_platform").notNull().default('{}'),
+  /**
+   * @type { topicDirections: string; contentFormats: string; contentMix: string; publishRhythm: string }
+   */
+  contentSystem: jsonb("content_system").notNull().default('{}'),
+  /**
+   * @type { executionChain: string; metricBaseline: string; reviewCycle: string }
+   */
+  executionReview: jsonb("execution_review").notNull().default('{}'),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  foreignKey({
+    columns: [table.clientId],
+    foreignColumns: [clients.id],
+    name: "plans_client_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "plans_account_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const clients = pgTable("clients", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientName: varchar("client_name", { length: 255 }).notNull(),
+  industry: varchar("industry", { length: 255 }).notNull(),
+  businessProduct: text("business_product").notNull(),
+  targetAudience: text("target_audience").notNull(),
+  coreSellingPoints: text("core_selling_points").notNull(),
+  recentPromotionGoals: text("recent_promotion_goals").notNull(),
+  budgetResources: text("budget_resources").notNull(),
+  complianceTaboos: text("compliance_taboos").notNull(),
+  contactPerson: varchar("contact_person", { length: 255 }).notNull(),
+  remark: text("remark").notNull(),
+  currentSituation: text("current_situation").notNull(),
+  targetResult: text("target_result").notNull(),
+  clientThoughts: text("client_thoughts").notNull(),
+  /**
+   * @type { overview: string; business: string; targets: string; keyInfo: string; todoList: string[] }
+   */
+  kbSummary: jsonb("kb_summary").notNull().default('{}'),
+  kbSynced: boolean("kb_synced").notNull().default(false),
+  kbUpdatedAt: customTimestamptz("kb_updated_at", { precision: 6 }),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+});
+
+export const accounts = pgTable("accounts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountName: varchar("account_name", { length: 255 }).notNull(),
+  monetizationType: varchar("monetization_type", { length: 50 }).notNull().default('ecommerce'),
+  platform: varchar("platform", { length: 50 }).notNull().default('douyin'),
+  accountPositioning: text("account_positioning").notNull(),
+  contentCategory: varchar("content_category", { length: 255 }).notNull(),
+  contentTypeFocus: varchar("content_type_focus", { length: 100 }).notNull(),
+  targetAudience: text("target_audience").notNull(),
+  remark: text("remark").notNull(),
+  currentFollowers: integer("current_followers").notNull().default(0),
+  updateFrequency: varchar("update_frequency", { length: 100 }).notNull(),
+  personaStyle: text("persona_style").notNull(),
+  historicalHits: text("historical_hits").notNull(),
+  competitorAccounts: text("competitor_accounts").notNull(),
+  aiTopicSuggestions: text("ai_topic_suggestions").notNull(),
+  clientId: uuid("client_id"),
+  recentPromotionGoals: text("recent_promotion_goals").notNull(),
+  targetResult: text("target_result").notNull(),
+  clientThoughts: text("client_thoughts").notNull(),
+  complianceTaboos: text("compliance_taboos").notNull(),
+  /**
+   * @type { overview: string; positioning: string; audience: string; goals: string; compliance: string; todoList: { item: string; priority: string }[] }
+   */
+  kbSummary: jsonb("kb_summary").notNull().default('{}'),
+  kbSynced: boolean("kb_synced").notNull().default(false),
+  kbUpdatedAt: customTimestamptz("kb_updated_at", { precision: 6 }),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+}, (table) => [
+  index("idx_accounts_client_id").on(table.clientId),
+  foreignKey({
+    columns: [table.clientId],
+    foreignColumns: [clients.id],
+    name: "accounts_client_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const feishuConfig = pgTable("feishu_config", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  appId: varchar("app_id", { length: 100 }).notNull(),
+  appSecret: varchar("app_secret", { length: 255 }).notNull(),
+  baseToken: varchar("base_token", { length: 100 }).notNull(),
+  isConfigured: boolean("is_configured").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Creator (auto-filled, do not modify)
+  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Updater (auto-filled, do not modify)
+  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
+});
+
+// ===== 本地发布代理扩展表 =====
+
+/** 发布任务执行日志：按任务分片保存，供网页实时查看与事后排查。 */
+export const publishTaskLogs = pgTable("publish_task_logs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  taskId: uuid("task_id").notNull(),
+  level: varchar("level", { length: 16 }).notNull().default('info'),
+  message: text("message").notNull(),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_publish_task_logs_task_created").on(table.taskId, table.createdAt),
+]);
+
+// table aliases
+export const accountDocumentsTable = accountDocuments;
+export const accountLoginStatusTable = accountLoginStatus;
+export const accountsTable = accounts;
+export const clientDocumentsTable = clientDocuments;
+export const clientsTable = clients;
+export const contentPlansTable = contentPlans;
+export const editingTasksTable = editingTasks;
+export const feishuConfigTable = feishuConfig;
+export const materialsTable = materials;
+export const planConversationMessagesTable = planConversationMessages;
+export const planningDocConversationMessagesTable = planningDocConversationMessages;
+export const planningDocumentsTable = planningDocuments;
+export const plansTable = plans;
+export const publishItemsTable = publishItems;
+export const publishTaskLogsTable = publishTaskLogs;
+export const publishTaskQueueTable = publishTaskQueue;
+export const reviewsTable = reviews;
+export const scriptsTable = scripts;
+export const topicsTable = topics;

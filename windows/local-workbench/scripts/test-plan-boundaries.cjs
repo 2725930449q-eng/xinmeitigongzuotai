@@ -1,0 +1,21 @@
+// Prompt/context wiring regression; no user data, DB or real provider access.
+const assert=require('node:assert/strict');const fs=require('node:fs');
+const {PlansService}=require('../dist/server/modules/plans/plans.service');
+const svc=new PlansService({},{});
+const history=Array.from({length:26},(_,i)=>({id:String(i),role:i%2?'assistant':'user',content:i===0?'EARLY_CONFIRMED_TWO_MONTH_TRAFFIC_ONLY':`fixture ${i}`}));
+const block=svc.buildConversationHistoryPrompt(history);
+assert(block.includes('EARLY_CONFIRMED_TWO_MONTH_TRAFFIC_ONLY'),'never silently drop early user goals');
+assert(block.includes('fixture 25'));
+assert(block.includes('非已确认事实'));
+const {clientBlock}=svc.buildAccountClientPrompt(null,{clientName:'fixture',industry:'',businessProduct:'',coreSellingPoints:'',budgetResources:'',contactPerson:'',currentSituation:'',kbSummary:{categories:[{title:'业务',content:'SAVED_KNOWLEDGE_FACT'}]}});
+assert(clientBlock.includes('SAVED_KNOWLEDGE_FACT'),'use saved category knowledge, not just empty legacy fields');
+const source=fs.readFileSync('server/modules/plans/plans.service.ts','utf8');
+for(const phrase of ['不设固定追问轮数或每轮问题数','有以下延伸问题','用户可随时主动叫停','逐字稿谁写','本轮对话本身不具备客户/账号档案回写或联网工具调用能力','用户最新明确决定优先于旧档案'])assert(source.includes(phrase),phrase);
+assert(!source.includes('canFinishPlanIntake'));
+assert(!source.includes('最多2轮') && !source.includes('单轮不超过 3'));
+const frontend=fs.readFileSync('client/src/pages/plans/index.tsx','utf8');
+const callback=frontend.slice(frontend.indexOf('onPlanText: (text: string)'),frontend.indexOf('onPlanStructured:'));
+assert(callback.includes('setStreamPlanText'));
+assert(!callback.includes('setChatMessages'),'plan text must not enter chat');
+assert(frontend.includes('content: savedMsg.content'),'saved short confirmation must replace streamed placeholder');
+console.log('PASS: early history retained; saved customer categories included; module responsibility and valuable follow-ups and user-controlled stop; plan chunks only left; persisted short chat content used. No real API/AI/data writes.');

@@ -1,0 +1,6 @@
+{
+  "base_url": "http://127.0.0.1:3000",
+  "api_key": "",
+  "worker_id": "local-worker-01",
+  "poll_interval": 15
+}

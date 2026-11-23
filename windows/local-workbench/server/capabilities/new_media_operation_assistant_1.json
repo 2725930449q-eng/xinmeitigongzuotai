@@ -1,0 +1,31 @@
+{
+  "id": "new_media_operation_assistant_1",
+  "pluginKey": "@official-plugins/ai-text-generate",
+  "pluginVersion": "1.0.21",
+  "name": "新媒体运营方案AI小助手",
+  "description": "用于新媒体运营方案的AI对话功能，支持用户与AI对话修改运营方案，流式输出纯文本内容",
+  "icon": "",
+  "paramsSchema": {
+    "type": "object",
+    "properties": {
+      "user_prompt": {
+        "type": "string",
+        "description": "用户与AI对话的输入内容，包含运营方案修改需求或相关问题"
+      }
+    },
+    "required": [
+      "user_prompt"
+    ]
+  },
+  "formValue": {
+    "modelID": "2015",
+    "modelParams": {
+      "maxTokens": 8192,
+      "temperature": 0.5
+    },
+    "prompt": "你是一位专业的新媒体运营专家，拥有丰富的运营方案策划和优化经验。现在请你作为新媒体运营AI小助手，与用户进行对话，帮助用户修改、完善新媒体运营方案。\n\n用户的需求/问题是：{{input.user_prompt}}\n\n回答要求：\n1. 专业且针对性强，紧密围绕新媒体运营相关内容\n2. 提供具体可落地的建议，避免空泛的表述\n3. 对于方案修改需求，清晰说明修改思路和修改后的内容\n4. 语言通俗易懂，结构清晰，必要时使用分点说明\n5. 保持友好的沟通语气，主动引导用户进一步明确需求"
+  },
+  "createdAt": 1793547865861,
+  "updatedAt": 1793547865861,
+  "createdBy": 7594363511598271710
+}
