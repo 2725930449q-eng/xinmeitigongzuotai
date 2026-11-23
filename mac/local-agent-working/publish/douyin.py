@@ -13,6 +13,42 @@ UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 MANAGE_URL = "https://creator.douyin.com/creator-micro/content/manage"
 
 
+
+def _kill_profile_chrome(profile_dir: str) -> None:
+    """启动前清掉占用该 profile 的残留 Chrome，以及崩溃留下的单例锁。
+
+    macOS 用 pkill，Windows 用 powershell；没有残留时几乎无开销。
+    """
+    if not profile_dir:
+        return
+    lock = Path(profile_dir) / "SingletonLock"
+    try:
+        if sys.platform == "darwin":
+            subprocess.run(["pkill", "-f", profile_dir], capture_output=True, timeout=20)
+        elif os.name == "nt":
+            if not lock.exists():
+                return
+            subprocess.run(
+                [
+                    "powershell.exe", "-NoProfile", "-Command",
+                    "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
+                    + profile_dir.replace("\\", "\\\\").replace("'", "''")
+                    + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+                ],
+                capture_output=True, timeout=20,
+            )
+        else:
+            subprocess.run(["pkill", "-f", profile_dir], capture_output=True, timeout=20)
+        time.sleep(1.5)
+    except Exception:
+        pass
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
+        try:
+            (Path(profile_dir) / name).unlink()
+        except Exception:
+            pass
+
+
 def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
     """启动持久化 context，用系统已装的 Chrome（不下载 playwright 自带 chromium）
     profile_dir 为空时用默认目录；按账号传入独立目录可避免多账号串号。
@@ -20,6 +56,8 @@ def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
     """
     data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
     data_dir.mkdir(parents=True, exist_ok=True)
+    if profile_dir:
+        _kill_profile_chrome(str(data_dir))
     pw = sync_playwright().start()
     try:
         context = pw.chromium.launch_persistent_context(
@@ -223,7 +261,7 @@ def fill_title(page: Page, title: str, description: str = "", tags: list = None)
         title_input.fill(safe_title)
     except Exception:
         # 兜底用键盘
-        page.keyboard.press("Control+a")
+        page.keyboard.press("Meta+a" if sys.platform == "darwin" else "Control+a")
         page.keyboard.type(safe_title)
 
     # 「添加作品简介」区域：这里只放话题，抖音的标题在上面的作品描述里。
