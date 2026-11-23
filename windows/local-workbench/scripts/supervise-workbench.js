@@ -103,7 +103,13 @@ async function main() {
   });
 
   const entry = path.join(projectRoot, 'scripts', 'dev-local-only.js');
+  const upgradeFlag = path.join(projectRoot, 'logs', '.upgrading');
   for (;;) {
+    // 升级进行中：暂停拉起，等升级脚本结束后再启动新版本
+    while (fs.existsSync(upgradeFlag)) {
+      log('升级进行中，暂停启动');
+      await new Promise((resolveWait) => setTimeout(resolveWait, 3000));
+    }
     log('starting workbench');
     const child = spawn(process.execPath, [entry], {
       cwd: projectRoot,

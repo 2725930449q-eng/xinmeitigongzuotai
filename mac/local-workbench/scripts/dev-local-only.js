@@ -23,6 +23,18 @@ process.env.PATH = `${path.dirname(nodePath)}${path.delimiter}${process.env.PATH
 // 先检查数据库；不可用时仅尝试启动已经初始化好的本机集群，不改表或重建数据。
 const ready = spawnSync(nodePath, [path.join(__dirname, 'local-readiness.cjs'), '--start'], { cwd: projectRoot, stdio: 'inherit', env: process.env });
 if (ready.status !== 0) process.exit(ready.status || 1);
+
+// 数据库迁移：新机器首次会自动建表；升级时只执行新增的迁移。
+// 迁移只做「加法」，不会删除或修改已有数据。
+const migrated = spawnSync(nodePath, [path.join(__dirname, 'run-migrations.js')], {
+  cwd: projectRoot,
+  stdio: 'inherit',
+  env: process.env,
+});
+if (migrated.status !== 0) {
+  process.stderr.write('[dev-local-only] 数据库迁移失败，已停止启动\n');
+  process.exit(migrated.status || 1);
+}
 // Nest watch 在 Windows 上经 shell 拼接可能无法启动；先编译，再直接启动入口。
 // 源码未变时跳过编译，重启从约 90 秒缩短到 30 秒左右。
 const fs = require('node:fs');

@@ -18,6 +18,8 @@ import {
   Sparkles,
   KeyRound,
 } from 'lucide-react';
+import VersionBadge from './VersionBadge';
+
 const LOCAL_USER_NAME = import.meta.env.VITE_LOCAL_USER_NAME || '运营者';
 const LOCAL_USER_EMAIL = import.meta.env.VITE_LOCAL_USER_EMAIL || '';
 
@@ -268,6 +270,7 @@ const Layout = () => {
               </div>
             </div>
           </div>
+          <VersionBadge />
         </div>
       </aside>
 

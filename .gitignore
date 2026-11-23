@@ -34,7 +34,7 @@ logs/
 
 # 数据库备份（含客户数据）
 *.dump
-*.sql
+data/backup/
 数据迁移/
 
 # 运行期文件

@@ -20,6 +20,7 @@ import { PublishModule } from './modules/publish/publish.module';
 import { PublishTaskQueueModule } from './modules/publish-task-queue/publish-task-queue.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { ReviewAccountsModule } from './modules/review-accounts/review-accounts.module';
+import { UpdaterModule } from './modules/updater/updater.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 
 @Module({
@@ -43,6 +44,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     PublishTaskQueueModule,
     ReviewsModule,
     ReviewAccountsModule,
+    UpdaterModule,
     // ====== @route-section: business-modules END ======
 
     // ⚠️ @route-order: last
