@@ -41,3 +41,9 @@ data/backup/
 .run/
 *.pid
 tasks.db
+
+# 运行时状态文件
+*.tsbuildinfo
+tasks.db
+data/*.log
+*.pid
