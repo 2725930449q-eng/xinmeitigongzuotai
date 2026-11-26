@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
   IsInt,
   IsOptional,
@@ -13,6 +14,7 @@ export class EditingTaskQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -20,6 +22,7 @@ export class EditingTaskQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()
@@ -81,10 +84,12 @@ export class CreateEditingTaskDto {
 export class UpdateEditingTaskDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   scriptId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsOptional()

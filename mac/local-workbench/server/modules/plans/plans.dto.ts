@@ -12,6 +12,7 @@ import {
 import { Type, Transform } from 'class-transformer';
 import { WORKFLOW_STATUSES } from '@shared/api.interface';
 
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 export class CreatePlanDto {
   @IsString()
   accountId!: string;
@@ -111,6 +112,7 @@ export class PlanQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number;
 
   @IsOptional()
@@ -119,6 +121,7 @@ export class PlanQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number;
 
   @IsOptional()

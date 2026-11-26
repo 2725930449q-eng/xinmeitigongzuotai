@@ -11,11 +11,13 @@ import {
 } from 'class-validator';
 import type { ClientCreateRequest, ClientUpdateRequest, ClientDocumentCreateRequest } from '@shared/api.interface';
 
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 export class ClientQueryDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -23,6 +25,7 @@ export class ClientQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()

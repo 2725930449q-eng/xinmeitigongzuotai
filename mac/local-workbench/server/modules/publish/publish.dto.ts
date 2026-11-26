@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
   IsArray,
   IsIn,
@@ -22,10 +23,12 @@ const PUBLISH_STATUSES = [
 export class CreatePublishDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   scriptId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsUUID()
@@ -53,14 +56,17 @@ export class CreatePublishDto {
 export class UpdatePublishDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   scriptId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsOptional()
@@ -87,6 +93,7 @@ export class PublishQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -94,6 +101,7 @@ export class PublishQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()

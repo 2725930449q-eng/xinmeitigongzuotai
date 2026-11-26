@@ -1,4 +1,4 @@
-import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus } from '@nestjs/common';
+import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { Response } from 'express';
 import { BusinessException } from '../interfaces/exception.interface';
 import { HTTP_STATUS_TO_RESPONSE_CODE_MAP, ResponseCode } from '../constants/api_response_code';
@@ -62,6 +62,17 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     } else {
       // 未知异常
       httpStatus = HttpStatus.INTERNAL_SERVER_ERROR;
+      // 记录未处理异常，便于排查（只写日志，不改响应）
+      try {
+        const err = exception as Error;
+        Logger.error(
+          `[UNHANDLED] ${err?.name || 'Error'}: ${err?.message || String(exception)}`,
+          err?.stack,
+          'GlobalExceptionFilter',
+        );
+      } catch {
+        /* 日志失败不影响响应 */
+      }
       errorResponse = {
         error: {
           code: ResponseCode.INTERNAL_ERROR,

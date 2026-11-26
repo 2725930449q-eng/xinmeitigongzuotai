@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
   IsInt,
   IsOptional,
@@ -14,6 +15,7 @@ export class ScriptQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -21,6 +23,7 @@ export class ScriptQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()
@@ -63,6 +66,7 @@ export class ScriptQueryDto {
 export class CreateScriptDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsUUID()
@@ -82,11 +86,13 @@ export class CreateScriptDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   durationSeconds?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   shotCount?: number;
 
   @IsOptional()
@@ -97,10 +103,12 @@ export class CreateScriptDto {
 export class UpdateScriptDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsOptional()
@@ -118,11 +126,13 @@ export class UpdateScriptDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   durationSeconds?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   shotCount?: number;
 
   @IsOptional()
@@ -152,6 +162,7 @@ export class GenerateBatchScriptDto {
   @IsInt()
   @Min(15)
   @Max(600)
+  @EmptyToUndefined()
   durationSeconds?: number;
 }
 
@@ -172,5 +183,6 @@ export class GenerateScriptDto {
   @IsInt()
   @Min(15)
   @Max(600)
+  @EmptyToUndefined()
   durationSeconds?: number;
 }

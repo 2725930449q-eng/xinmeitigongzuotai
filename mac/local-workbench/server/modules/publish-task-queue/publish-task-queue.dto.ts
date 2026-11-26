@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
   IsArray,
   IsBoolean,
@@ -34,6 +35,7 @@ export class PublishTaskQueueQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -41,6 +43,7 @@ export class PublishTaskQueueQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()
@@ -68,6 +71,7 @@ export class PublishTaskQueueQueryDto {
 export class CreatePublishTaskDto implements PublishTaskCreateRequest {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsIn(TASK_QUEUE_PLATFORMS)
@@ -95,6 +99,7 @@ export class CreatePublishTaskDto implements PublishTaskCreateRequest {
 
   @IsOptional()
   @IsISO8601()
+  @EmptyToUndefined()
   scheduledTime?: string;
 }
 
@@ -117,6 +122,7 @@ export class CreatePublishTaskBatchDto implements PublishTaskCreateBatchRequest 
 
   @IsOptional()
   @IsString()
+  @EmptyToUndefined()
   description?: string;
 
   @IsOptional()
@@ -129,14 +135,17 @@ export class CreatePublishTaskBatchDto implements PublishTaskCreateBatchRequest 
 
   @IsOptional()
   @IsISO8601()
+  @EmptyToUndefined()
   scheduledTime?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   scriptId?: string;
 
   @IsOptional()
@@ -154,6 +163,7 @@ export class ClaimPublishTaskDto implements PublishTaskClaimRequest {
   @IsInt()
   @Min(1)
   @Max(50)
+  @EmptyToUndefined()
   limit?: number = 5;
 
   @IsOptional()
@@ -181,6 +191,7 @@ export class UpdatePublishTaskResultDto
 export class ReportLoginStatusDto implements AccountLoginStatusReportRequest {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsIn(TASK_QUEUE_PLATFORMS)

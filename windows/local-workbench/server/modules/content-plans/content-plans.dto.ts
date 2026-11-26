@@ -10,6 +10,7 @@ import {
 import { Type, Transform } from 'class-transformer';
 import { WORKFLOW_STATUSES } from '@shared/api.interface';
 
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 export class CreateContentPlanDto {
   @IsString()
   planId!: string;
@@ -31,6 +32,7 @@ export class CreateContentPlanDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   contentQuota?: number;
 
   @IsOptional()
@@ -67,6 +69,7 @@ export class UpdateContentPlanDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   contentQuota?: number;
 
   @IsOptional()
@@ -86,6 +89,7 @@ export class ContentPlanQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number;
 
   @IsOptional()
@@ -94,6 +98,7 @@ export class ContentPlanQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number;
 
   @IsOptional()

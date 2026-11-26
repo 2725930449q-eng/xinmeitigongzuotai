@@ -10,6 +10,7 @@ import {
 import { Type, Transform } from 'class-transformer';
 import { WORKFLOW_STATUSES, CONTENT_FORMATS } from '@shared/api.interface';
 
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 export class CreateTopicDto {
   @IsOptional()
   @IsString()
@@ -76,6 +77,7 @@ export class TopicQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number;
 
   @IsOptional()
@@ -84,6 +86,7 @@ export class TopicQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number;
 
   @IsOptional()
@@ -128,6 +131,7 @@ export class GenerateTopicDto {
   @IsInt()
   @Min(1)
   @Max(200)
+  @EmptyToUndefined()
   count?: number;
 
   @IsOptional()

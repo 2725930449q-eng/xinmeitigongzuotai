@@ -15,6 +15,7 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { PLATFORMS, MONETIZATION_TYPES } from '@shared/api.interface';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import type {
   AccountCreateRequest,
   AccountUpdateRequest,
@@ -28,6 +29,7 @@ export class AccountQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -35,6 +37,7 @@ export class AccountQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()
@@ -150,6 +153,7 @@ export class CreateAccountDto implements AccountCreateRequest {
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   clientId?: string;
 }
 
@@ -223,6 +227,7 @@ export class UpdateAccountDto implements AccountUpdateRequest {
   @IsOptional()
   @Type(() => Number)
   @IsInt()
+  @EmptyToUndefined()
   currentFollowers?: number;
 
   @IsOptional()
@@ -249,6 +254,7 @@ export class UpdateAccountDto implements AccountUpdateRequest {
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   clientId?: string;
 }
 
@@ -283,6 +289,7 @@ export class AccountDocumentQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -290,5 +297,6 @@ export class AccountDocumentQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 20;
 }

@@ -66,6 +66,14 @@ interface ClaimedTaskRow extends Record<string, unknown> {
   client_name: string | null;
 }
 
+/** 把前端传来的定时时间规范化：空串、空白、非法值一律返回 null。 */
+function toScheduledTime(value?: string | null): Date | null {
+  const raw = (value ?? '').trim();
+  if (!raw) return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 @Injectable()
 export class PublishTaskQueueService {
   private readonly logger = new Logger(PublishTaskQueueService.name);
@@ -207,7 +215,7 @@ export class PublishTaskQueueService {
       return rank(a) - rank(b);
     });
 
-    const scheduledTime = dto.scheduledTime ? new Date(dto.scheduledTime) : null;
+    const scheduledTime = toScheduledTime(dto.scheduledTime);
     const drill = dto.drill ?? false;
 
     // 真发前必须确认登录态（已取消演练模式，所有任务都要校验）
@@ -269,7 +277,7 @@ export class PublishTaskQueueService {
       description: dto.description ?? '',
       hashtags: dto.hashtags ?? [],
       visibility: dto.visibility,
-      scheduledTime: dto.scheduledTime ? new Date(dto.scheduledTime) : null,
+      scheduledTime: toScheduledTime(dto.scheduledTime),
       status: 'pending',
     };
 

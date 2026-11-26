@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
   IsInt,
   IsOptional,
@@ -13,6 +14,7 @@ export class MaterialQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -20,6 +22,7 @@ export class MaterialQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()
@@ -54,10 +57,12 @@ export class MaterialQueryDto {
 export class CreateMaterialDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   scriptId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsUUID()
@@ -86,14 +91,17 @@ export class CreateMaterialDto {
 export class UpdateMaterialDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   scriptId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   topicId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsOptional()

@@ -1,4 +1,5 @@
 import { Transform, Type } from 'class-transformer';
+import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
   IsArray,
   IsInt,
@@ -12,6 +13,7 @@ import {
 export class CreateReviewDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   publishId?: string;
 
   @IsUUID()
@@ -44,10 +46,12 @@ export class CreateReviewDto {
 export class UpdateReviewDto {
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   publishId?: string;
 
   @IsOptional()
   @IsUUID()
+  @EmptyToUndefined()
   accountId?: string;
 
   @IsOptional()
@@ -80,6 +84,7 @@ export class ReviewQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @EmptyToUndefined()
   page?: number = 1;
 
   @IsOptional()
@@ -87,6 +92,7 @@ export class ReviewQueryDto {
   @IsInt()
   @Min(1)
   @Max(100)
+  @EmptyToUndefined()
   pageSize?: number = 10;
 
   @IsOptional()

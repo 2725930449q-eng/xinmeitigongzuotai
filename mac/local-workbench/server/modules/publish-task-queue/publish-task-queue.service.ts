@@ -66,6 +66,14 @@ interface ClaimedTaskRow extends Record<string, unknown> {
   client_name: string | null;
 }
 
+/** 把前端传来的定时时间规范化：空串、空白、非法值一律返回 null。 */
+function toScheduledTime(value?: string | null): Date | null {
+  const raw = (value ?? '').trim();
+  if (!raw) return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 @Injectable()
 export class PublishTaskQueueService {
   private readonly logger = new Logger(PublishTaskQueueService.name);
@@ -207,7 +215,7 @@ export class PublishTaskQueueService {
       return rank(a) - rank(b);
     });
 
-    const scheduledTime = dto.scheduledTime ? new Date(dto.scheduledTime) : null;
+    const scheduledTime = toScheduledTime(dto.scheduledTime);
     const drill = dto.drill ?? false;
 
     // 真发前必须确认登录态（已取消演练模式，所有任务都要校验）
@@ -269,7 +277,7 @@ export class PublishTaskQueueService {
       description: dto.description ?? '',
       hashtags: dto.hashtags ?? [],
       visibility: dto.visibility,
-      scheduledTime: dto.scheduledTime ? new Date(dto.scheduledTime) : null,
+      scheduledTime: toScheduledTime(dto.scheduledTime),
       status: 'pending',
     };
 
@@ -607,20 +615,15 @@ export class PublishTaskQueueService {
     // Chrome 退出时会把内存中的 cookie 写回配置目录，
     // 所以必须先杀掉占用该目录的进程，再删除，否则删了也会被重建。
     try {
-      if (process.platform === 'win32') {
-        spawnSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${root.replace(/\\/g, '\\\\')}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-          ],
-          { windowsHide: true, timeout: 15000 },
-        );
-      } else {
-        // macOS / Linux：按 profile 路径匹配进程
-        spawnSync('pkill', ['-f', root], { timeout: 15000 });
-      }
+      spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-Command',
+          `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${root.replace(/\\/g, '\\\\')}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+        ],
+        { windowsHide: true, timeout: 15000 },
+      );
     } catch {
       // 杀进程失败不阻断后续删除尝试
     }
