@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { DRIZZLE_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack-nestjs-core';
 import { accounts, clients, accountDocuments } from '@server/database/schema';
-import { eq, and, desc, count, sql } from 'drizzle-orm';
+import { eq, and, desc, count, sql, ilike, or } from 'drizzle-orm';
 import { decodeAccountPlatforms, encodeAccountPlatforms } from '@shared/account-platforms';
 import { FeishuApiService } from '../feishu-config/feishu-api.service';
 import { FileService } from '@lark-apaas/fullstack-nestjs-core';
@@ -114,6 +114,18 @@ export class AccountsService {
       conditions.push(eq(accounts.clientId, query.clientId));
     }
 
+    if (query.keyword) {
+      const kw = `%${query.keyword.trim()}%`;
+      conditions.push(
+        or(
+          ilike(accounts.accountName, kw),
+          ilike(accounts.contentCategory, kw),
+          ilike(accounts.accountPositioning, kw),
+          ilike(clients.clientName, kw),
+        ),
+      );
+    }
+
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, totalResult] = await Promise.all([
@@ -157,6 +169,7 @@ export class AccountsService {
       this.db
         .select({ count: count() })
         .from(accounts)
+        .leftJoin(clients, eq(accounts.clientId, clients.id))
         .where(whereClause),
     ]);
 
@@ -397,13 +410,29 @@ export class AccountsService {
           eq(accountDocuments.accountId, accountId),
         ),
       )
-      .returning({ id: accountDocuments.id });
+      .returning({ id: accountDocuments.id, filePath: accountDocuments.filePath });
 
     if (deleted.length === 0) {
       throw new NotFoundException('文档不存在');
     }
 
+    await this.removeStoredFile(deleted[0].filePath);
     return { id: deleted[0].id };
+  }
+
+  /** 删除本地上传目录中的文件；只处理项目 data/uploads 下的路径 */
+  private async removeStoredFile(filePath?: string | null): Promise<void> {
+    if (!filePath) return;
+    try {
+      const { unlink } = await import('node:fs/promises');
+      const { resolve } = await import('node:path');
+      const uploadsRoot = resolve(process.cwd(), 'data', 'uploads');
+      const target = resolve(filePath);
+      if (!target.startsWith(uploadsRoot)) return;
+      await unlink(target);
+    } catch {
+      // 忽略
+    }
   }
 
   async getSuccessDocumentsText(accountId: string): Promise<AccountDocument[]> {

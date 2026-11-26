@@ -1,16 +1,46 @@
 import { NestFactory } from '@nestjs/core';
-import { Logger } from '@nestjs/common';
+import { Logger, ValidationPipe } from '@nestjs/common';
 import { join } from 'path';
 import { __express as hbsExpressEngine } from 'hbs';
 
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
 
+/** 允许访问本机 API 的来源：只有工作台自己 */
+const ALLOWED_ORIGINS = [
+  'http://127.0.0.1:8080',
+  'http://localhost:8080',
+  'http://127.0.0.1:3000',
+  'http://localhost:3000',
+];
+
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     abortOnError: process.env.NODE_ENV !== 'development',
   });
-  app.enableCors({ origin: true, credentials: true });
+  // 固定来源白名单：不再反射任意 Origin，避免其他网页读取本机数据
+  app.enableCors({
+    origin: (origin, callback) => {
+      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+  });
+
+  // 全局参数校验：让各 DTO 上的 class-validator 规则真正生效
+  app.useGlobalPipes(
+    new ValidationPipe({
+      transform: true,
+      transformOptions: { enableImplicitConversion: false },
+      whitelist: false,
+      forbidNonWhitelisted: false,
+    }),
+  );
+
 
 
   // 采集结果动辄几百 KB（一次几十上百条作品），默认 100KB 会报 PayloadTooLarge

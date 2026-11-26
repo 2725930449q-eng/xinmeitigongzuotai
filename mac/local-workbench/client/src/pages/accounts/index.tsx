@@ -159,9 +159,17 @@ const AccountsPage: React.FC = () => {
     }
   };
 
+  // 服务端分页 + 服务端搜索
   const { data, isLoading } = useQuery({
-    queryKey: ['accounts'],
-    queryFn: () => getList(),
+    queryKey: ['accounts', searchText, platformFilter, clientFilter],
+    queryFn: () =>
+      getList({
+        page: 1,
+        pageSize: 100,
+        keyword: searchText.trim() || undefined,
+        platform: platformFilter === 'all' ? undefined : platformFilter,
+        clientId: clientFilter === 'all' ? undefined : clientFilter,
+      }),
   });
 
   const { data: clientsData } = useQuery({

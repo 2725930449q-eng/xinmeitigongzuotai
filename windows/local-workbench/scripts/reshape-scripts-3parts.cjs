@@ -30,8 +30,11 @@ function buildContent(title, oldContent, tags) {
 }
 
 async function main() {
-  const url = process.env.DATABASE_URL
-    || 'postgresql://postgres:LiangceLocalPg2026A@127.0.0.1:5432/liangce_workbench';
+  const url = process.env.DATABASE_URL;
+  if (!url) {
+    console.error('请先设置 DATABASE_URL 环境变量（例如从 .env.local 读取），脚本不会内置任何连接凭据。');
+    process.exit(1);
+  }
   const sql = postgres(url, { prepare: false });
 
   const ids = Object.keys(TAGS);

@@ -77,8 +77,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         error: {
           code: ResponseCode.INTERNAL_ERROR,
           message: '服务器内部错误',
-          stack: (exception as Error).stack,
-          cause: (exception as Error).cause as string,
+          // 只有开发模式才把堆栈返回给前端；生产/日常使用只写日志
+          ...(process.env.NODE_ENV === 'development'
+            ? {
+                stack: (exception as Error).stack,
+                cause: (exception as Error).cause as string,
+              }
+            : {}),
           timestamp: Date.now(),
         },
       };

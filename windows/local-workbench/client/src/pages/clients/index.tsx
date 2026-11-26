@@ -94,9 +94,16 @@ const ClientsPage: React.FC = () => {
     }
   };
 
+  // 服务端分页 + 服务端搜索：一次取 100 条，搜索与行业筛选都由后端完成
   const { data, isLoading } = useQuery({
-    queryKey: ['clients'],
-    queryFn: () => getList(),
+    queryKey: ['clients', searchText, industryFilter],
+    queryFn: () =>
+      getList({
+        page: 1,
+        pageSize: 100,
+        keyword: searchText.trim() || undefined,
+        industry: industryFilter === 'all' ? undefined : industryFilter,
+      }),
   });
 
   const items = data?.items ?? [];

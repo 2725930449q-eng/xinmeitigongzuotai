@@ -4,13 +4,14 @@ import {
   Logger,
   NotFoundException,
   BadRequestException,
+  OnModuleInit,
 } from '@nestjs/common';
 import {
   DRIZZLE_DATABASE,
   CapabilityService,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { and, count, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, sql } from 'drizzle-orm';
 import { scripts, topics, accounts, clients, contentPlans, plans, planningDocuments } from '@server/database/schema';
 import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.interface';
 import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
@@ -21,7 +22,7 @@ const OPERATION_ASSISTANT_PLUGIN_ID = 'new_media_operation_assistant_1';
 const WEB_SEARCH_PLUGIN_ID = 'new_media_web_search_assistant_1';
 
 @Injectable()
-export class ScriptsService {
+export class ScriptsService implements OnModuleInit {
   private readonly logger = new Logger(ScriptsService.name);
 
   constructor(
@@ -29,6 +30,56 @@ export class ScriptsService {
     @Inject(CapabilityService)
     private readonly capabilityService: CapabilityService,
   ) {}
+
+  /** 后台创作并发上限：避免一次批量生成把本机 CPU/网络打满 */
+  private runningGenerations = 0;
+  private readonly maxConcurrentGenerations = 2;
+  private readonly generationQueue: Array<() => void> = [];
+
+  private async acquireGenerationSlot(): Promise<void> {
+    if (this.runningGenerations < this.maxConcurrentGenerations) {
+      this.runningGenerations += 1;
+      return;
+    }
+    await new Promise<void>((resolve) => this.generationQueue.push(resolve));
+    this.runningGenerations += 1;
+  }
+
+  private releaseGenerationSlot(): void {
+    this.runningGenerations = Math.max(0, this.runningGenerations - 1);
+    const next = this.generationQueue.shift();
+    if (next) next();
+  }
+
+  /**
+   * 启动自愈：上次进程退出时仍在「创作中」的脚本不会有人再更新，
+   * 标记为失败让用户能重试，而不是一直显示进行中。
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const stale = await this.db
+        .update(scripts)
+        .set({
+          status: 'failed',
+          content: '脚本创作因服务重启中断，请在脚本记录里重试。',
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(scripts.status, 'in_progress'),
+            sql`${scripts.updatedAt} < now() - interval '5 minutes'`,
+          ),
+        )
+        .returning({ id: scripts.id });
+
+      if (stale.length > 0) {
+        this.logger.warn(`启动自愈：${stale.length} 个中断的脚本创作已标记为失败`);
+      }
+    } catch (error) {
+      this.logger.warn(`启动自愈失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
 
   async findAll(query: ScriptQueryDto): Promise<ScriptListResponse> {
     const page = query.page ?? 1;
@@ -219,8 +270,22 @@ export class ScriptsService {
       aiGenerated: true,
     }).returning({ id: scripts.id });
     await this.db.update(topics).set({ status: 'scripted' }).where(eq(topics.id, topic.id));
-    void this.generateInBackground(dto, draft.id);
+    void this.runGenerationWithLimit(dto, draft.id);
     return { script: await this.findOne(draft.id) };
+  }
+
+
+  /** 带并发上限地执行后台创作 */
+  private async runGenerationWithLimit(
+    dto: { topicId: string; scriptType?: string; angle?: string; durationSeconds?: number },
+    draftId: string,
+  ): Promise<void> {
+    await this.acquireGenerationSlot();
+    try {
+      await this.generateInBackground(dto, draftId);
+    } finally {
+      this.releaseGenerationSlot();
+    }
   }
 
   private async generateInBackground(dto: { topicId: string; scriptType?: string; angle?: string; durationSeconds?: number }, draftId: string): Promise<void> {

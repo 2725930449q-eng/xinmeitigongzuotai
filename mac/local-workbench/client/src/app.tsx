@@ -50,7 +50,7 @@ const RoutesComponent = () => {
         <Route path="publish" element={<PublishPage />} />
         <Route path="publish/task-queue" element={<TaskQueuePage />} />
         <Route path="publish/login-status" element={<LoginStatusPage />} />
-'        <Route path="review" element={<ReviewPage />} />
+        <Route path="review" element={<ReviewPage />} />
         <Route path="review/accounts" element={<ReviewAccountsPage />} />
         <Route path="review/accounts/:id" element={<ReviewAccountDetailPage />} />
         <Route path="review/benchmarks" element={<ReviewBenchmarksPage />} />

@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { DRIZZLE_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack-nestjs-core';
 import { clients, accounts, clientDocuments } from '@server/database/schema';
-import { eq, and, desc, count } from 'drizzle-orm';
+import { eq, and, desc, count, ilike, or } from 'drizzle-orm';
 import {
   Client,
   ClientListResponse,
@@ -93,6 +93,18 @@ export class ClientsService {
     const conditions = [];
     if (query.industry) {
       conditions.push(eq(clients.industry, query.industry));
+    }
+
+    if (query.keyword) {
+      const kw = `%${query.keyword.trim()}%`;
+      conditions.push(
+        or(
+          ilike(clients.clientName, kw),
+          ilike(clients.industry, kw),
+          ilike(clients.businessProduct, kw),
+          ilike(clients.contactPerson, kw),
+        ),
+      );
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -346,13 +358,30 @@ export class ClientsService {
           eq(clientDocuments.clientId, clientId),
         ),
       )
-      .returning({ id: clientDocuments.id });
+      .returning({ id: clientDocuments.id, filePath: clientDocuments.filePath });
 
     if (deleted.length === 0) {
       throw new NotFoundException('文档不存在');
     }
 
+    // 数据库删除成功后再清理磁盘文件，避免记录还在而文件先没了
+    await this.removeStoredFile(deleted[0].filePath);
     return { id: deleted[0].id };
+  }
+
+  /** 删除本地上传目录中的文件；只处理项目 data/uploads 下的路径 */
+  private async removeStoredFile(filePath?: string | null): Promise<void> {
+    if (!filePath) return;
+    try {
+      const { unlink } = await import('node:fs/promises');
+      const { resolve, join } = await import('node:path');
+      const uploadsRoot = resolve(process.cwd(), 'data', 'uploads');
+      const target = resolve(filePath);
+      if (!target.startsWith(uploadsRoot)) return;
+      await unlink(target);
+    } catch {
+      // 文件已不存在或不可删除，忽略即可
+    }
   }
 
   async getByIdWithDocuments(id: string): Promise<Client> {

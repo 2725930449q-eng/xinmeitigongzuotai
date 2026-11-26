@@ -34,6 +34,13 @@ export class ClientQueryDto {
   )
   @IsString()
   industry?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) =>
+    obj[key] === '' ? undefined : value,
+  )
+  @IsString()
+  keyword?: string;
 }
 
 export class CreateClientDto implements ClientCreateRequest {

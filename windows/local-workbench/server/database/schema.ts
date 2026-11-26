@@ -324,7 +324,7 @@ export const planningDocuments = pgTable("planning_documents", {
   status: varchar("status", { length: 50 }).notNull().default('pending'),
   aiGenerated: boolean("ai_generated").notNull().default(false),
   version: integer("version").notNull().default(1),
-  planningChainId: uuid("planning_chain_id").unique(),
+  planningChainId: uuid("planning_chain_id"),
   isCurrent: boolean("is_current").notNull().default(true),
   parentVersionId: uuid("parent_version_id"),
   iterationNote: text("iteration_note").notNull(),
@@ -342,7 +342,10 @@ export const planningDocuments = pgTable("planning_documents", {
   index("idx_planning_documents_account_id").on(table.accountId),
   index("idx_planning_documents_plan_created").on(table.planId, table.createdAt),
   uniqueIndex("idx_planning_docs_chain_version").on(table.planningChainId, table.version),
-  uniqueIndex("idx_planning_docs_chain_current").on(table.planningChainId),
+  // 同一条版本链可以有多个历史版本，但最多只有一个「当前版本」
+  uniqueIndex("idx_planning_docs_chain_current")
+    .on(table.planningChainId)
+    .where(sql`is_current = true`),
   index("idx_planning_docs_plan_current").on(table.planId),
   foreignKey({
     columns: [table.parentVersionId],

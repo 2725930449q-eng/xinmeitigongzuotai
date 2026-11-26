@@ -64,6 +64,13 @@ export class AccountQueryDto {
   )
   @IsUUID()
   clientId?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) =>
+    obj[key] === '' ? undefined : value,
+  )
+  @IsString()
+  keyword?: string;
 }
 
 export class CreateAccountDto implements AccountCreateRequest {

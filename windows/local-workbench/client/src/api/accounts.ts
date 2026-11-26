@@ -19,6 +19,8 @@ export interface AccountListParams {
   page?: number;
   pageSize?: number;
   platform?: string;
+  monetizationType?: string;
+  clientId?: string;
   keyword?: string;
 }
 

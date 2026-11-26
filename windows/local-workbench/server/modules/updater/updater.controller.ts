@@ -1,7 +1,9 @@
-import { Controller, Get, Post } from '@nestjs/common';
+import { Controller, Get, Post, UseGuards } from '@nestjs/common';
+import { LocalAgentGuard } from '../publish-task-queue/local-agent.guard';
 import { UpdaterService } from './updater.service';
 
 @Controller('api/updater')
+@UseGuards(LocalAgentGuard)
 export class UpdaterController {
   constructor(private readonly updater: UpdaterService) {}
 
