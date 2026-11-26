@@ -336,8 +336,9 @@ const TaskQueuePage = () => {
       }
     }
 
+    // 支持 "#a #b" / "a,b" / "a、b" 等写法，拆成独立标签后提交
     const hashtags = formHashtags
-      .split(',')
+      .split(/[\s,，、;；#＃]+/)
       .map((t) => t.trim())
       .filter(Boolean);
 

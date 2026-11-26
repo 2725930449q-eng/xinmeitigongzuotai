@@ -67,6 +67,30 @@ interface ClaimedTaskRow extends Record<string, unknown> {
 }
 
 /** 把前端传来的定时时间规范化：空串、空白、非法值一律返回 null。 */
+/** 标签列是 varchar(50)[]，这里把前端传的字符串拆开、去重、限长，避免超长报错。 */
+function normalizeHashtags(input?: string[] | null): string[] {
+  const MAX_LEN = 50;
+  const MAX_COUNT = 30;
+  const out: string[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of input ?? []) {
+    if (typeof raw !== 'string') continue;
+    // 支持 "#a #b" / "a,b" / "a、b" 等写法
+    for (const piece of raw.split(/[\s,，、;；#＃]+/)) {
+      const tag = piece.trim();
+      if (!tag) continue;
+      const clipped = tag.length > MAX_LEN ? tag.slice(0, MAX_LEN) : tag;
+      const key = clipped.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(clipped);
+      if (out.length >= MAX_COUNT) return out;
+    }
+  }
+  return out;
+}
+
 function toScheduledTime(value?: string | null): Date | null {
   const raw = (value ?? '').trim();
   if (!raw) return null;
@@ -230,7 +254,7 @@ export class PublishTaskQueueService {
         videoPath: dto.videoPath,
         title: dto.title,
         description: dto.description ?? '',
-        hashtags: dto.hashtags ?? [],
+        hashtags: normalizeHashtags(dto.hashtags),
         visibility: dto.visibility,
         scheduledTime,
         status: 'pending',
@@ -255,7 +279,7 @@ export class PublishTaskQueueService {
         videoPath: dto.videoPath,
         title: dto.title,
         description: dto.description ?? '',
-        hashtags: dto.hashtags ?? [],
+        hashtags: normalizeHashtags(dto.hashtags),
         visibility: dto.visibility,
         scheduledTime,
         status: 'pending',
@@ -275,7 +299,7 @@ export class PublishTaskQueueService {
       videoPath: dto.videoPath,
       title: dto.title,
       description: dto.description ?? '',
-      hashtags: dto.hashtags ?? [],
+      hashtags: normalizeHashtags(dto.hashtags),
       visibility: dto.visibility,
       scheduledTime: toScheduledTime(dto.scheduledTime),
       status: 'pending',
