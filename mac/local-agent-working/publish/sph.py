@@ -6,7 +6,6 @@
 from playwright.sync_api import sync_playwright, BrowserContext, Page
 from pathlib import Path
 import subprocess
-import sys
 import time
 
 BROWSER_DATA_DIR = Path(__file__).parent.parent / "browser_data_sph"
@@ -17,19 +16,6 @@ LIST_URL = "https://channels.weixin.qq.com/platform/post/list"
 
 def _kill_profile_chrome(profile_dir: str) -> None:
     """启动前清掉占用该 profile 的残留 Chrome，否则会报"会话已在另一个会话中打开"。"""
-    if sys.platform == "darwin":
-        try:
-            subprocess.run(["pkill", "-f", profile_dir], capture_output=True, timeout=20)
-            time.sleep(1.5)
-        except Exception:
-            pass
-        for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-            try:
-                (Path(profile_dir) / name).unlink()
-            except Exception:
-                pass
-        return
-
     if not profile_dir:
         return
     try:
@@ -1154,6 +1140,55 @@ def _time_item_point(frame, value):
     }""", value)
 
 
+def _scroll_time_to_value(frame, want: str, index: int):
+    """把时/分列滚动到目标数字并返回它的可点坐标。
+
+    之前用滚轮 + 惯性判断，遇到「目标在下方」（如 20 → 22）会先往上滚 15 次，
+    滚到头顶再往下，常常耗尽重试次数就失败。这里改成直接 scrollIntoView，
+    不依赖滚轮速度与惯性。
+    """
+    try:
+        point = frame.evaluate(
+            """([want, index]) => {
+                const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+                const scope = document.querySelector('[class*="picker__panel-fd"]')
+                    || document.querySelector('[class*="picker__panel"]');
+                if (!scope) return null;
+
+                const digits = Array.from(scope.querySelectorAll('*')).filter(el =>
+                    el.children.length === 0 && /^\\d{1,2}$/.test((el.innerText || '').trim()) && vis(el));
+                if (digits.length < 8) return null;
+
+                // 按横坐标聚成两列，左为「时」，右为「分」
+                const xs = digits.map(el => el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2);
+                const minX = Math.min(...xs), maxX = Math.max(...xs);
+                const midX = (minX + maxX) / 2;
+
+                const inColumn = digits.filter(el => {
+                    const cx = el.getBoundingClientRect().left + el.getBoundingClientRect().width / 2;
+                    return index === 0 ? cx <= midX : cx > midX;
+                });
+
+                const target = inColumn.find(el => (el.innerText || '').trim() === want)
+                    || inColumn.find(el => (el.innerText || '').trim() === String(Number(want)));
+                if (!target) return null;
+
+                target.scrollIntoView({ block: 'center', inline: 'nearest' });
+                const r = target.getBoundingClientRect();
+                if (r.top < 0 || r.bottom > window.innerHeight) return null;
+                return [r.left + r.width / 2, r.top + r.height / 2];
+            }""",
+            [want, index],
+        )
+    except Exception:
+        return None
+
+    if not point:
+        return None
+    time.sleep(0.6)
+    return point
+
+
 def set_scheduled(page: Page, scheduled_at: str = None):
     """视频号定时（1-5 步，全部真实鼠标点击）：
     1 点发表时间 → 2 选日期 → 3 点时刻框 → 4 选时分 → 5 点空白确认后回读
@@ -1271,7 +1306,20 @@ def set_scheduled(page: Page, scheduled_at: str = None):
         column = "hour" if index == 0 else "minute"
         point = cols.get(column)
         ok = False
+        # 先尝试精确滚动：不依赖滚轮惯性，目标在下方（如 20 → 22）也能到
+        for attempt in range(4):
+            direct = _scroll_time_to_value(frame, want, index)
+            if direct and _point_matches(frame, direct, want):
+                if _click_at(page, direct):
+                    time.sleep(0.5)
+                    if current_parts()[index] == want:
+                        ok = True
+                        break
+            time.sleep(0.4)
+
         for step in range(30):
+            if ok:
+                break
             hits = _time_item_points(frame, want)
             for candidate in hits:
                 if not _point_matches(frame, candidate, want):
