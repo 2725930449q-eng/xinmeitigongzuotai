@@ -1,40 +1,35 @@
-/* 复盘迭代 + 工作台全局视觉增强 v2：提高对比度，让玻璃与渐变真正可见 */
+/* 复盘迭代 + 工作台视觉增强 v3：浅色卡片风
+   （保留动效与渐变文字，去掉深色玻璃与暗色阴影） */
 
 @layer components {
-  /* ===== 玻璃卡片 ===== */
+  /* ===== 卡片 ===== */
   .glass-card {
     position: relative;
     border-radius: 1rem;
-    background:
-      linear-gradient(155deg, rgba(96, 165, 250, 0.16) 0%, rgba(255, 255, 255, 0.07) 28%, rgba(139, 92, 246, 0.1) 62%, rgba(15, 23, 42, 0.55) 100%);
-    backdrop-filter: blur(22px) saturate(150%);
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
-    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: #ffffff;
+    border: 1px solid #ececf1;
     box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
-      inset 0 -1px 0 0 rgba(0, 0, 0, 0.35),
-      0 18px 40px -20px rgba(2, 6, 23, 0.95),
-      0 0 0 1px rgba(59, 130, 246, 0.06);
+      0 1px 2px rgba(17, 24, 39, 0.04),
+      0 12px 30px -24px rgba(17, 24, 39, 0.4);
     transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms, border-color 240ms;
   }
 
-  /* 左上角高光，模拟玻璃反光 */
+  /* 极淡的顶部高光，保留一点层次 */
   .glass-card::after {
     content: '';
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    background: radial-gradient(120% 80% at 8% 0%, rgba(255, 255, 255, 0.14), transparent 55%);
+    background: linear-gradient(180deg, rgba(124, 92, 252, 0.04), transparent 42%);
     pointer-events: none;
   }
 
   .glass-card:hover {
     transform: translateY(-3px);
-    border-color: rgba(96, 165, 250, 0.6);
+    border-color: rgba(124, 92, 252, 0.32);
     box-shadow:
-      inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
-      0 24px 50px -22px rgba(37, 99, 235, 0.7),
-      0 0 0 1px rgba(96, 165, 250, 0.25);
+      0 2px 4px rgba(17, 24, 39, 0.05),
+      0 20px 40px -28px rgba(91, 61, 245, 0.45);
   }
 
   /* 顶部渐变高光条 */
@@ -42,40 +37,35 @@
     content: '';
     position: absolute;
     inset: 0 0 auto 0;
-    height: 1.5px;
-    background: linear-gradient(90deg, transparent, rgba(147, 197, 253, 0.95), rgba(196, 181, 253, 0.9), transparent);
-    opacity: 0.9;
+    height: 2px;
+    border-radius: 9999px 9999px 0 0;
+    background: linear-gradient(90deg, transparent, rgba(124, 92, 252, 0.55), rgba(56, 189, 248, 0.45), transparent);
     pointer-events: none;
     z-index: 1;
   }
 
-  /* ===== 渐变文字 ===== */
+  /* ===== 渐变文字（浅底可读）===== */
   .text-gradient-blue {
-    background: linear-gradient(115deg, #ffffff 0%, #bfdbfe 38%, #93c5fd 62%, #c4b5fd 100%);
+    background: linear-gradient(115deg, #1f5fd0 0%, #2563eb 45%, #4f46e5 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
   }
 
   .text-gradient-violet {
-    background: linear-gradient(115deg, #f5f3ff, #ddd6fe 45%, #c4b5fd);
+    background: linear-gradient(115deg, #5b3df5 0%, #7c3aed 55%, #a21caf 100%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
   }
 
-
-  /* 暗色文字阴影：不改变背景，只让文字从任何底色里立起来 */
+  /* 文字阴影：浅色下改成极轻的白色托底，只用于渐变/图片上的文字 */
   .text-soft-shadow {
-    text-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.85),
-      0 2px 8px rgba(0, 0, 0, 0.55);
+    text-shadow: 0 1px 2px rgba(17, 24, 39, 0.08);
   }
 
   .text-soft-shadow-strong {
-    text-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.95),
-      0 3px 12px rgba(0, 0, 0, 0.7);
+    text-shadow: 0 1px 3px rgba(17, 24, 39, 0.12);
   }
 
   /* ===== 动效 ===== */
@@ -89,8 +79,8 @@
     width: 6px;
     height: 6px;
     border-radius: 9999px;
-    background: #34d399;
-    box-shadow: 0 0 8px rgba(52, 211, 153, 0.9);
+    background: #10b981;
+    box-shadow: 0 0 6px rgba(16, 185, 129, 0.6);
   }
 
   .live-dot::after {
@@ -98,7 +88,7 @@
     position: absolute;
     inset: -4px;
     border-radius: 9999px;
-    border: 1px solid rgba(52, 211, 153, 0.6);
+    border: 1px solid rgba(16, 185, 129, 0.45);
     animation: ping-soft 1.8s ease-out infinite;
   }
 
@@ -111,7 +101,7 @@
     content: '';
     position: absolute;
     inset: 0;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
     transform: translateX(-100%);
     animation: shimmer 2.8s ease-in-out infinite;
   }

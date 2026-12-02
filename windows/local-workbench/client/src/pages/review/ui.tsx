@@ -5,11 +5,11 @@ import { PLATFORM_LABEL, formatNumber, type ReviewPlatform } from './types';
 /** 页面外壳：极光背景 + 内容层。 */
 export const ReviewShell = ({ children }: { children: ReactNode }) => (
   <div className="relative isolate min-h-full p-6 lg:p-8">
-    {/* 极光光斑 */}
+    {/* 极淡的紫色/青色光晕，浅色底上只做轻微氛围 */}
     <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-      <div className="absolute -left-24 -top-32 h-[28rem] w-[28rem] rounded-full bg-blue-600/20 blur-[120px] [animation:float-slow_9s_ease-in-out_infinite]" />
-      <div className="absolute right-[-6rem] top-24 h-[24rem] w-[24rem] rounded-full bg-violet-600/18 blur-[120px] [animation:float-slow_11s_ease-in-out_infinite_reverse]" />
-      <div className="absolute bottom-[-8rem] left-1/3 h-[22rem] w-[22rem] rounded-full bg-emerald-500/12 blur-[120px]" />
+      <div className="absolute -left-24 -top-32 h-[28rem] w-[28rem] rounded-full bg-[#7c5cfc]/10 blur-[120px] [animation:float-slow_9s_ease-in-out_infinite]" />
+      <div className="absolute right-[-6rem] top-24 h-[24rem] w-[24rem] rounded-full bg-[#38bdf8]/10 blur-[120px] [animation:float-slow_11s_ease-in-out_infinite_reverse]" />
+      <div className="absolute bottom-[-8rem] left-1/3 h-[22rem] w-[22rem] rounded-full bg-[#34d399]/8 blur-[120px]" />
     </div>
     <div className="relative space-y-6">{children}</div>
   </div>
@@ -144,7 +144,7 @@ export const StatCard = ({
         )}
       </div>
       <div className="mt-2.5 flex items-baseline gap-1.5">
-        <span className="bg-gradient-to-br from-white via-slate-100 to-slate-400 bg-clip-text text-2xl font-bold tabular-nums tracking-tight text-transparent">
+        <span className="text-2xl font-bold tabular-nums tracking-tight text-[#17171c]">
           {typeof value === 'number' ? formatNumber(value) : value}
         </span>
         {suffix && <span className="text-xs text-slate-500">{suffix}</span>}
@@ -234,20 +234,20 @@ export const PageHeader = ({
   actions?: ReactNode;
   icon?: ReactNode;
 }) => (
-  <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.03] px-5 py-4 backdrop-blur-xl">
-    <div className="pointer-events-none absolute -left-10 -top-16 h-40 w-64 rounded-full bg-blue-500/15 blur-3xl" />
-    <div className="pointer-events-none absolute right-8 -top-10 h-32 w-48 rounded-full bg-violet-500/10 blur-3xl" />
+  <div className="relative overflow-hidden rounded-2xl border border-[#ececf1] bg-white px-5 py-4 shadow-[0_1px_2px_rgba(17,24,39,0.04),0_12px_30px_-24px_rgba(17,24,39,0.4)]">
+    <div className="pointer-events-none absolute -left-10 -top-16 h-40 w-64 rounded-full bg-[#7c5cfc]/10 blur-3xl" />
+    <div className="pointer-events-none absolute right-8 -top-10 h-32 w-48 rounded-full bg-[#38bdf8]/10 blur-3xl" />
     <div className="relative flex flex-wrap items-center justify-between gap-4">
       <div>
         <h1 className="flex items-center gap-3 text-xl font-bold tracking-tight">
           {icon && (
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500/30 to-violet-500/20 text-blue-200 shadow-[0_0_20px_-8px_rgba(59,130,246,0.9)] ring-1 ring-inset ring-white/15">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#f1edff] text-[#5b3df5] ring-1 ring-inset ring-[#e6e0ff]">
               {icon}
             </span>
           )}
-          <span className="text-slate-50 text-soft-shadow-strong">{title}</span>
+          <span className="text-[#17171c]">{title}</span>
         </h1>
-        <p className="mt-2 text-[13px] font-medium leading-relaxed text-slate-300 text-soft-shadow">{description}</p>
+        <p className="mt-2 text-[13px] font-medium leading-relaxed text-[#6f6f7d]">{description}</p>
       </div>
       {actions && <div className="flex items-center gap-2.5">{actions}</div>}
     </div>

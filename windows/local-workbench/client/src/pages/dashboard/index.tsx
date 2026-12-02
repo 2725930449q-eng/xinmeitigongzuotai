@@ -130,7 +130,7 @@ const DashboardPage: React.FC = () => {
   const trendOption: EChartsOption = data?.contentTrend?.length
     ? {
         tooltip: { trigger: 'axis' },
-        legend: { bottom: 0, data: ['生成数量'], textStyle: { color: '#94A3B8' } },
+        legend: { bottom: 0, data: ['生成数量'], textStyle: { color: '#6f6f7d' } },
         grid: {
           left: '3%',
           right: '6%',
@@ -141,9 +141,17 @@ const DashboardPage: React.FC = () => {
           type: 'category',
           data: data.contentTrend.map((item) => item.date.slice(5)),
           boundaryGap: false,
-          axisLabel: { fontSize: 11 },
+          axisLabel: { fontSize: 11, color: '#8b8b98' },
+          axisLine: { lineStyle: { color: '#e6e6ec' } },
+          axisTick: { show: false },
         },
-        yAxis: { type: 'value' },
+        yAxis: {
+          type: 'value',
+          axisLabel: { color: '#8b8b98' },
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { lineStyle: { color: '#f0f0f4' } },
+        },
         series: [
           {
             name: '生成数量',
@@ -169,15 +177,28 @@ const DashboardPage: React.FC = () => {
       }
     : {
         tooltip: { trigger: 'axis' },
-        legend: { bottom: 0, data: ['生成数量'], textStyle: { color: '#94A3B8' } },
+        legend: { bottom: 0, data: ['生成数量'], textStyle: { color: '#6f6f7d' } },
         grid: {
           left: '3%',
           right: '6%',
           bottom: '22%',
           containLabel: true,
         },
-        xAxis: { type: 'category', data: [], boundaryGap: false, axisLabel: { fontSize: 11 } },
-        yAxis: { type: 'value' },
+        xAxis: {
+          type: 'category',
+          data: [],
+          boundaryGap: false,
+          axisLabel: { fontSize: 11, color: '#8b8b98' },
+          axisLine: { lineStyle: { color: '#e6e6ec' } },
+          axisTick: { show: false },
+        },
+        yAxis: {
+          type: 'value',
+          axisLabel: { color: '#8b8b98' },
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { lineStyle: { color: '#f0f0f4' } },
+        },
         series: [{ name: '生成数量', type: 'line', data: [] }],
       };
 
@@ -192,7 +213,7 @@ const DashboardPage: React.FC = () => {
             }%)`;
           },
         },
-        legend: { bottom: 0, type: 'scroll', textStyle: { color: '#94A3B8' } },
+        legend: { bottom: 0, type: 'scroll', textStyle: { color: '#6f6f7d' } },
         color: CHART_COLORS,
         series: [
           {
@@ -212,7 +233,7 @@ const DashboardPage: React.FC = () => {
       }
     : {
         tooltip: { trigger: 'item' },
-        legend: { bottom: 0, type: 'scroll', textStyle: { color: '#94A3B8' } },
+        legend: { bottom: 0, type: 'scroll', textStyle: { color: '#6f6f7d' } },
         color: CHART_COLORS,
         series: [
           {

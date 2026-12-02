@@ -169,7 +169,7 @@ const AccountsPage = () => {
             style={{ animationDelay: `${i * 60}ms` }}
           >
             <div className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{item.label}</div>
-            <div className="mt-1.5 bg-gradient-to-br from-white via-slate-100 to-slate-400 bg-clip-text text-xl font-bold tabular-nums text-transparent">
+            <div className="mt-1.5 text-xl font-bold tabular-nums text-[#17171c]">
               {item.value}
             </div>
           </div>

@@ -2,6 +2,8 @@
 @import '@lark-apaas/client-toolkit/lib/index.css';
 @import "tw-animate-css";
 @import "./tailwind-theme.css";
+@import "./light-theme.css";
+@import "./light-palette.css";
 @import "./typography.css";
 @import "./review-theme.css";
 @import "./workbench-theme.css";

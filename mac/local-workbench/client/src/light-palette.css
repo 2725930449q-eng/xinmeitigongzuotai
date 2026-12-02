@@ -1,0 +1,111 @@
+/* 浅色适配层
+   业务页面里大量使用 slate-900/800 做底色、slate-100/300/400 做文字。
+   这里把 slate 灰阶整体反相：深底变白、浅字变深，避免逐页改类名。
+   同时把在深色下才够亮的彩色文字（*-200/300）压深，保证白底可读。 */
+
+@theme {
+  --color-slate-50: #0d0d11;
+  --color-slate-100: #17171c;
+  --color-slate-200: #26262f;
+  --color-slate-300: #43434f;
+  --color-slate-400: #6f6f7d;
+  --color-slate-500: #9c9caa;
+  --color-slate-600: #c8c8d3;
+  --color-slate-700: #e6e6ec;
+  --color-slate-800: #f2f2f6;
+  --color-slate-900: #fbfbfd;
+  --color-slate-950: #ffffff;
+
+  --color-gray-50: #0d0d11;
+  --color-gray-100: #17171c;
+  --color-gray-200: #26262f;
+  --color-gray-300: #43434f;
+  --color-gray-400: #6f6f7d;
+  --color-gray-500: #9c9caa;
+  --color-gray-600: #c8c8d3;
+  --color-gray-700: #e6e6ec;
+  --color-gray-800: #f2f2f6;
+  --color-gray-900: #fbfbfd;
+  --color-gray-950: #ffffff;
+
+  --color-zinc-50: #0d0d11;
+  --color-zinc-100: #17171c;
+  --color-zinc-200: #26262f;
+  --color-zinc-300: #43434f;
+  --color-zinc-400: #6f6f7d;
+  --color-zinc-500: #9c9caa;
+  --color-zinc-600: #c8c8d3;
+  --color-zinc-700: #e6e6ec;
+  --color-zinc-800: #f2f2f6;
+  --color-zinc-900: #fbfbfd;
+  --color-zinc-950: #ffffff;
+
+  /* 彩色文字：白底下的可读版本 */
+  --color-blue-200: #1d4ed8;
+  --color-blue-300: #1d4ed8;
+  --color-blue-400: #2563eb;
+
+  --color-emerald-200: #047857;
+  --color-emerald-300: #059669;
+  --color-emerald-400: #10b981;
+
+  --color-teal-200: #0f766e;
+  --color-teal-300: #0d9488;
+
+  --color-cyan-200: #0e7490;
+  --color-cyan-300: #0891b2;
+
+  --color-amber-200: #b45309;
+  --color-amber-300: #d97706;
+  --color-amber-400: #f59e0b;
+
+  --color-orange-200: #c2410c;
+  --color-orange-300: #ea580c;
+
+  --color-rose-200: #be123c;
+  --color-rose-300: #e11d48;
+
+  --color-pink-200: #be185d;
+  --color-pink-300: #db2777;
+
+  --color-red-200: #b91c1c;
+  --color-red-300: #dc2626;
+  --color-red-400: #ef4444;
+
+  --color-violet-200: #6d28d9;
+  --color-violet-300: #7c3aed;
+  --color-violet-400: #8b5cf6;
+
+  --color-purple-200: #7e22ce;
+  --color-purple-300: #9333ea;
+
+  --color-indigo-200: #4338ca;
+  --color-indigo-300: #4f46e5;
+
+  --color-fuchsia-200: #a21caf;
+  --color-fuchsia-300: #c026d3;
+
+  --color-lime-200: #4d7c0f;
+  --color-lime-300: #65a30d;
+
+  --color-sky-200: #0369a1;
+  --color-sky-300: #0284c7;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  /* 深色下常用的白色低透明描边，在白底上要反过来 */
+  [class*='border-white/'] {
+    border-color: rgba(17, 24, 39, 0.08);
+  }
+
+  ::selection {
+    background: rgba(124, 92, 252, 0.18);
+  }
+}

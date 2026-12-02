@@ -9,7 +9,7 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "panel-glass relative overflow-hidden rounded-xl text-card-foreground transition-colors hover:border-white/20",
+      "panel-glass relative overflow-hidden rounded-2xl text-card-foreground transition-colors",
       className
     )}
     {...props}

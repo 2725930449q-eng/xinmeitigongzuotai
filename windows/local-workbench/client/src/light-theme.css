@@ -1,0 +1,100 @@
+/* 浅色主题：覆盖 tailwind-theme.css 里的深色变量
+   参考风格：白卡片 + 浅灰底 + 柔和阴影 + 紫色强调 + 马卡龙标签 */
+
+:root {
+  --button-outline: rgba(17, 24, 39, 0.08);
+  --badge-outline: rgba(17, 24, 39, 0.06);
+  --opaque-button-border-intensity: -8;
+
+  --elevate-1: rgba(17, 24, 39, 0.03);
+  --elevate-2: rgba(17, 24, 39, 0.06);
+
+  /* 主色板 */
+  --background: #f6f6f8;
+  --foreground: #17171c;
+  --card: #ffffff;
+  --card-foreground: #17171c;
+  --popover: #ffffff;
+  --popover-foreground: #17171c;
+
+  /* 主按钮用近黑，强调色用紫 */
+  --primary: #17171c;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f2f6;
+  --secondary-foreground: #17171c;
+  --muted: #f2f2f6;
+  --muted-foreground: #8b8b98;
+  --accent: #7c5cfc;
+  --accent-foreground: #ffffff;
+
+  --info: #2563eb;
+  --info-foreground: #ffffff;
+  --destructive: #e5484d;
+  --destructive-foreground: #ffffff;
+  --success: #10b981;
+  --success-foreground: #ffffff;
+  --warning: #f59e0b;
+  --warning-foreground: #3a2a00;
+
+  --border: #ececf1;
+  --input: #e4e4ea;
+  --ring: #7c5cfc;
+
+  --chart-1: #7c5cfc;
+  --chart-2: #22b8cf;
+  --chart-3: #f59e0b;
+  --chart-4: #f472b6;
+  --chart-5: #34d399;
+
+  /* 侧栏 */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #3f3f4a;
+  --sidebar-primary: #7c5cfc;
+  --sidebar-primary-foreground: #5b3df5;
+  --sidebar-accent: #f4f2ff;
+  --sidebar-accent-foreground: #5b3df5;
+  --sidebar-border: #ececf1;
+  --sidebar-ring: #7c5cfc;
+
+  --primary-border: #17171c;
+  --secondary-border: #e4e4ea;
+  --destructive-border: #d33a3f;
+  --accent-border: #6a49f2;
+  --muted-border: #e4e4ea;
+
+  /* 圆角与阴影：更圆、更轻 */
+  --radius: 0.9rem;
+  --shadow-x: 0px;
+  --shadow-y: 6px;
+  --shadow-blur: 24px;
+  --shadow-spread: 0px;
+  --shadow-opacity: 0.08;
+  --shadow-color: 17 24 39;
+  --shadow-2xs: 0 1px 2px 0 rgb(17 24 39 / 0.04);
+  --shadow-xs: 0 1px 3px 0 rgb(17 24 39 / 0.05);
+  --shadow-sm: 0 2px 6px -2px rgb(17 24 39 / 0.06);
+  --shadow: 0 4px 14px -8px rgb(17 24 39 / 0.12);
+  --shadow-md: 0 8px 24px -16px rgb(17 24 39 / 0.16);
+  --shadow-lg: 0 16px 40px -24px rgb(17 24 39 / 0.2);
+  --shadow-xl: 0 24px 56px -28px rgb(17 24 39 / 0.24);
+  --shadow-2xl: 0 32px 72px -32px rgb(17 24 39 / 0.28);
+}
+
+/* 即使系统/组件切到 .dark，也保持浅色（本工作台只有一套明主题） */
+.dark {
+  --background: #f6f6f8;
+  --foreground: #17171c;
+  --card: #ffffff;
+  --card-foreground: #17171c;
+  --popover: #ffffff;
+  --popover-foreground: #17171c;
+  --secondary: #f2f2f6;
+  --secondary-foreground: #17171c;
+  --muted: #f2f2f6;
+  --muted-foreground: #8b8b98;
+  --border: #ececf1;
+  --input: #e4e4ea;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #3f3f4a;
+  --sidebar-border: #ececf1;
+}
