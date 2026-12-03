@@ -63,7 +63,7 @@
   --muted-border: #e4e4ea;
 
   /* 圆角与阴影：更圆、更轻 */
-  --radius: 0.9rem;
+  --radius: 1rem;
   --shadow-x: 0px;
   --shadow-y: 6px;
   --shadow-blur: 24px;
@@ -72,10 +72,10 @@
   --shadow-color: 17 24 39;
   --shadow-2xs: 0 1px 2px 0 rgb(17 24 39 / 0.04);
   --shadow-xs: 0 1px 3px 0 rgb(17 24 39 / 0.05);
-  --shadow-sm: 0 2px 6px -2px rgb(17 24 39 / 0.06);
-  --shadow: 0 4px 14px -8px rgb(17 24 39 / 0.12);
-  --shadow-md: 0 8px 24px -16px rgb(17 24 39 / 0.16);
-  --shadow-lg: 0 16px 40px -24px rgb(17 24 39 / 0.2);
+  --shadow-sm: 0 1px 2px rgb(16 24 40 / 0.04), 0 2px 8px -4px rgb(16 24 40 / 0.06);
+  --shadow: 0 1px 2px rgb(16 24 40 / 0.04), 0 10px 26px -20px rgb(16 24 40 / 0.28);
+  --shadow-md: 0 2px 4px rgb(16 24 40 / 0.04), 0 16px 34px -24px rgb(16 24 40 / 0.3);
+  --shadow-lg: 0 4px 8px rgb(16 24 40 / 0.04), 0 24px 48px -28px rgb(16 24 40 / 0.32);
   --shadow-xl: 0 24px 56px -28px rgb(17 24 39 / 0.24);
   --shadow-2xl: 0 32px 72px -32px rgb(17 24 39 / 0.28);
 }

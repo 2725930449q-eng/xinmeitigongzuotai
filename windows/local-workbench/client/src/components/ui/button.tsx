@@ -14,7 +14,7 @@ const buttonVariants = cva(
       variant: {
         default:
           // Solid primary button with computed border for depth
-          "border border-[#17171c] bg-[#17171c] text-white shadow-[0_6px_16px_-10px_rgba(17,24,39,0.8)] transition hover:bg-black hover:shadow-[0_10px_22px_-12px_rgba(17,24,39,0.9)] active:bg-[#0d0d11]",
+          "border border-[#17171c] bg-[#17171c] text-white shadow-[0_1px_2px_rgba(16,24,40,0.18)] transition hover:bg-[#26262f] active:bg-[#0d0d11]",
         destructive:
           // Destructive action button with matching border
           "bg-destructive text-destructive-foreground border border-destructive-border",
@@ -24,7 +24,7 @@ const buttonVariants = cva(
           "border [border-color:var(--button-outline)] bg-white shadow-xs hover:bg-[#f7f7fa] active:shadow-none",
         secondary:
           // Subtle filled button for secondary actions
-          "border border-[#e6e6ec] bg-white text-[#17171c] transition hover:border-[#d9d9e0] hover:bg-[#f7f7fa]",
+          "border border-[#e9e9f0] bg-white text-[#17171c] shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition hover:border-[#dcdce6] hover:bg-[#fafafc]",
         // Add a transparent border so that when someone toggles a border on later, it doesn't shift layout/size.
         ghost: "border border-transparent",
       },
@@ -32,9 +32,9 @@ const buttonVariants = cva(
       // inside buttons. With a min-height they will look appropriate with small amounts of content,
       // but will expand to fit large amounts of content.
       size: {
-        default: "min-h-9 px-4 py-2",
-        sm: "min-h-8 rounded-md px-3 text-xs",
-        lg: "min-h-10 rounded-md px-8",
+        default: "min-h-9 rounded-[10px] px-4 py-2",
+        sm: "min-h-8 rounded-[9px] px-3 text-[13px]",
+        lg: "min-h-10 rounded-[11px] px-6",
         icon: "h-9 w-9",
       },
     },

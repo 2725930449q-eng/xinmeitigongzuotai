@@ -208,29 +208,27 @@ const MONTH_BANNERS: Record<string, MonthBannerConfig> = {
 const MonthBanner: React.FC<{ config: MonthBannerConfig }> = ({ config }) => {
   return (
     <div
-      className="rounded-xl mb-3 overflow-hidden relative flex items-center px-6"
-      style={{ height: '120px' }}
+      className="relative mb-3 flex items-center gap-3 overflow-hidden rounded-[14px] border border-[#f0f0f4] bg-[#fbfbff] px-5"
+      style={{ height: '76px' }}
     >
       <Image
         src={config.image}
         alt={config.title}
-        className="absolute inset-0 w-full h-full object-cover"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-[0.08]"
       />
       <div
-        className="absolute inset-0 pointer-events-none"
-        style={{ background: 'linear-gradient(90deg, rgba(0,0,0,0.65) 0%, rgba(0,0,0,0.3) 45%, transparent 75%)' }}
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'linear-gradient(90deg, #ffffff 10%, rgba(255,255,255,0.94) 52%, rgba(255,255,255,0.72) 100%)',
+        }}
       />
-      <div className="relative z-10 flex flex-col justify-center">
-        <span
-          className="text-3xl font-bold tracking-wider leading-tight"
-          style={{ color: config.titleColor }}
-        >
-          {config.title}
-        </span>
-        <span className="text-sm text-white/70 mt-1.5">
-          {config.subtitle}
-        </span>
-      </div>
+      <span className="relative text-[17px] font-semibold tracking-wide text-[#17171c]">
+        {config.title}
+      </span>
+      <span className="relative text-[12.5px] text-[#6f6f7d]">
+        {config.subtitle}
+      </span>
     </div>
   );
 };
@@ -238,32 +236,29 @@ const MonthBanner: React.FC<{ config: MonthBannerConfig }> = ({ config }) => {
 // ========== 日历格子CSS样式 ==========
 const CalendarCellStyles = () => (
   <style>{`
-    .publish-cal-cell {
-      background: linear-gradient(145deg, var(--cell-from, rgba(255,255,255,0.08)), var(--cell-mid, rgba(255,255,255,0.02)) 40%, var(--cell-to, rgba(99,102,241,0.04)));
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 12px;
-      box-shadow: inset 1px 1px 0 rgba(255,255,255,0.1), inset -1px -1px 0 rgba(0,0,0,0.1), 0 4px 12px rgba(0,0,0,0.25);
-      transition: all 0.25s ease;
-    }
-    .publish-cal-cell:hover {
-      transform: translateY(-3px) rotate(0.5deg);
-      border-color: rgba(255,255,255,0.18);
-      box-shadow: inset 1px 1px 0 rgba(255,255,255,0.12), inset -1px -1px 0 rgba(0,0,0,0.08), 0 8px 24px rgba(99,102,241,0.18);
-      background: linear-gradient(145deg, var(--cell-hover-from, rgba(255,255,255,0.12)), var(--cell-hover-mid, rgba(255,255,255,0.05)) 40%, var(--cell-hover-to, rgba(99,102,241,0.08)));
-    }
-    .publish-cal-cell.opacity-40 {
-      background: transparent;
-      border-color: transparent;
-      box-shadow: none;
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-    }
-    .publish-cal-cell.opacity-40:hover {
-      transform: none;
-      box-shadow: none;
-      border-color: transparent;
-    }
-  `}</style>
+  .publish-cal-cell {
+    background: #ffffff;
+    border: 1px solid #efeff4;
+    border-radius: 14px;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+  }
+  .publish-cal-cell:hover {
+    transform: translateY(-2px);
+    border-color: #e2dcff;
+    box-shadow: 0 2px 4px rgba(16, 24, 40, 0.04), 0 12px 26px -18px rgba(91, 61, 245, 0.45);
+  }
+  .publish-cal-cell.opacity-40 {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .publish-cal-cell.opacity-40:hover {
+    transform: none;
+    box-shadow: none;
+    border-color: transparent;
+  }
+`}</style>
 );
 
 // ========== 右侧滑卡 ==========
@@ -280,7 +275,7 @@ const DaySlideCard: React.FC<{
 
   return (
     <Drawer open={!!date} onOpenChange={(v) => !v && onClose()} direction="right">
-      <DrawerContent className="h-full max-h-none rounded-none border-l border-border/50" style={{ background: 'rgba(15, 23, 42, 0.85)', backdropFilter: 'blur(12px)' }}>
+      <DrawerContent className="h-full max-h-none rounded-none border-l border-border/50" style={{ background: '#ffffff' }}>
         <DrawerHeader className="pb-4 border-b border-border/40">
           <div className="flex items-start justify-between">
             <div>
@@ -383,7 +378,7 @@ const PUBLISH_STATUS_LABELS: Record<PublishStatus, string> = {
 
 const PUBLISH_STATUS_COLORS: Record<PublishStatus, string> = {
   draft: 'bg-slate-500/20 text-slate-300 border-slate-500/30',
-  pending_approval: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+  pending_approval: 'bg-[#fff4e5] text-[#b4581b] border-[#ffe6c7]',
   approved: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
   scheduled: 'bg-blue-500/20 text-blue-300 border-blue-500/30',
   published: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
@@ -657,7 +652,7 @@ const PublishForm: React.FC<PublishFormProps> = ({
               不选视频则只登记发布计划；选了视频会直接进入本地执行队列并真发。
             </p>
             {videoPath && (
-              <label className="flex items-center gap-2 text-xs text-amber-500">
+              <label className="flex items-center gap-2 text-xs text-[#b4581b]">
                 <Checkbox
                   checked={drill}
                   onCheckedChange={(v) => setDrill(Boolean(v))}
@@ -1089,7 +1084,7 @@ const PublishPage: React.FC = () => {
               </Button>
             </div>
           </CardHeader>
-          <CardContent style={{ padding: '24px', background: 'radial-gradient(ellipse at top, #111827 0%, #0f172a 100%)' }}>
+          <CardContent style={{ padding: '24px' }}>
             {monthBanner && <MonthBanner config={monthBanner} />}
             <div className="grid grid-cols-7 text-center text-xs text-muted-foreground mb-2" style={{ gap: '14px' }}>
               {['日', '一', '二', '三', '四', '五', '六'].map((d) => (
@@ -1126,36 +1121,15 @@ const PublishPage: React.FC = () => {
                 const festivalTint = festival ? getFestivalTint(d.getMonth() + 1, d.getDate()) : null;
                 const firstItem = dayList[0];
 
-                const cellStyle: React.CSSProperties = isCurrentMonth
-                  ? {
-                      '--cell-from': hasTasks ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.08)',
-                      '--cell-mid': hasTasks ? 'rgba(16,185,129,0.06)' : 'rgba(255,255,255,0.02)',
-                      '--cell-to': 'rgba(99,102,241,0.04)',
-                      '--cell-hover-from': hasTasks ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.12)',
-                      '--cell-hover-mid': hasTasks ? 'rgba(16,185,129,0.10)' : 'rgba(255,255,255,0.05)',
-                      '--cell-hover-to': 'rgba(99,102,241,0.08)',
-                      backdropFilter: 'blur(12px)',
-                      WebkitBackdropFilter: 'blur(12px)',
-                      ...(isToday
-                        ? {
-                            '--cell-from': 'rgba(255,255,255,0.10)',
-                            '--cell-mid': 'rgba(245,158,11,0.12)',
-                            '--cell-to': 'rgba(245,158,11,0.04)',
-                            '--cell-hover-from': 'rgba(255,255,255,0.14)',
-                            '--cell-hover-mid': 'rgba(245,158,11,0.18)',
-                            '--cell-hover-to': 'rgba(245,158,11,0.06)',
-                          }
-                        : {}),
-                    } as React.CSSProperties
-                  : { opacity: 0.4 };
+                const cellStyle: React.CSSProperties = isCurrentMonth ? {} : { opacity: 0.45 };
 
-                const extraCount = dayList.length - Math.min(dayList.length, 2);
+const extraCount = dayList.length - Math.min(dayList.length, 2);
 
                 return (
                   <div
                     key={idx}
                     onClick={() => setSelectedDay(d)}
-                    className={`relative min-h-[128px] p-2.5 cursor-pointer publish-cal-cell overflow-hidden ${isCurrentMonth ? '' : 'opacity-40'}`}
+                    className={`relative h-[124px] p-2.5 cursor-pointer publish-cal-cell overflow-hidden ${isCurrentMonth ? '' : 'opacity-40'}`}
                     style={cellStyle}
                   >
                     {festivalTint && (
@@ -1168,11 +1142,11 @@ const PublishPage: React.FC = () => {
                     )}
                     <div className="flex items-start justify-between">
                       <div
-                        className={`flex items-center justify-center rounded-full ${isToday ? 'border border-amber-500' : 'border border-transparent'}`}
+                        className={`flex items-center justify-center rounded-full ${isToday ? 'border border-[#7c5cfc] bg-[#f4f1ff] font-semibold text-[#5b3df5]' : 'border border-transparent'}`}
                         style={{ width: '22px', height: '22px' }}
                       >
                         <span
-                          className={`text-sm font-medium ${isToday ? 'text-amber-400' : 'text-foreground'}`}
+                          className={`text-[13px] font-medium ${isToday ? 'text-[#5b3df5]' : 'text-[#3f3f4a]'}`}
                           style={{ lineHeight: 1 }}
                         >
                           {d.getDate()}
