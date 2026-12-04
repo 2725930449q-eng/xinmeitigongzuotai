@@ -13,42 +13,6 @@ UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 MANAGE_URL = "https://creator.douyin.com/creator-micro/content/manage"
 
 
-
-def _kill_profile_chrome(profile_dir: str) -> None:
-    """启动前清掉占用该 profile 的残留 Chrome，以及崩溃留下的单例锁。
-
-    macOS 用 pkill，Windows 用 powershell；没有残留时几乎无开销。
-    """
-    if not profile_dir:
-        return
-    lock = Path(profile_dir) / "SingletonLock"
-    try:
-        if sys.platform == "darwin":
-            subprocess.run(["pkill", "-f", profile_dir], capture_output=True, timeout=20)
-        elif os.name == "nt":
-            if not lock.exists():
-                return
-            subprocess.run(
-                [
-                    "powershell.exe", "-NoProfile", "-Command",
-                    "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
-                    + profile_dir.replace("\\", "\\\\").replace("'", "''")
-                    + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-                ],
-                capture_output=True, timeout=20,
-            )
-        else:
-            subprocess.run(["pkill", "-f", profile_dir], capture_output=True, timeout=20)
-        time.sleep(1.5)
-    except Exception:
-        pass
-    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-        try:
-            (Path(profile_dir) / name).unlink()
-        except Exception:
-            pass
-
-
 def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
     """启动持久化 context，用系统已装的 Chrome（不下载 playwright 自带 chromium）
     profile_dir 为空时用默认目录；按账号传入独立目录可避免多账号串号。
@@ -56,8 +20,6 @@ def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
     """
     data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
     data_dir.mkdir(parents=True, exist_ok=True)
-    if profile_dir:
-        _kill_profile_chrome(str(data_dir))
     pw = sync_playwright().start()
     try:
         context = pw.chromium.launch_persistent_context(
@@ -261,7 +223,7 @@ def fill_title(page: Page, title: str, description: str = "", tags: list = None)
         title_input.fill(safe_title)
     except Exception:
         # 兜底用键盘
-        page.keyboard.press("Meta+a" if sys.platform == "darwin" else "Control+a")
+        page.keyboard.press("Control+a")
         page.keyboard.type(safe_title)
 
     # 「添加作品简介」区域：这里只放话题，抖音的标题在上面的作品描述里。
@@ -347,11 +309,18 @@ def _preflight_state(page: Page) -> dict:
         };
         const radioState = (row, label) => {
             if (!row) return null;
-            const el = Array.from(row.querySelectorAll('label'))
-                .find(l => (l.innerText || '').trim() === label);
-            if (!el) return null;
-            const input = el.querySelector('input');
-            return input ? input.checked : /checked|active|selected/.test(el.className || '');
+            const cands = Array.from(row.querySelectorAll('label, span, div, p'))
+                .filter(el => (el.innerText || '').trim() === label);
+            if (!cands.length) return null;
+            const el = cands[0];
+            // Semi/Ant 常把 input 放在文字外层，往上找 4 层
+            let node = el;
+            for (let i = 0; i < 4 && node; i += 1, node = node.parentElement) {
+                const input = node.querySelector && node.querySelector('input');
+                if (input) return !!input.checked;
+                if (/checked|selected|active/.test((node.className || '').toString())) return true;
+            }
+            return /checked|active|selected/.test((el.className || '').toString());
         };
         const saveRow = pick(['保存权限', '下载权限']);
         const timeRow = pick(['发布时间']);
@@ -386,10 +355,14 @@ def _preflight_failures(state: dict, title: str, tags: list, scheduled_at: str) 
     if state.get("saveDenied") is not True:
         failed.append("保存权限=不允许")
     if scheduled_at:
-        if state.get("scheduledChecked") is not True:
+        # 以「日期和时间输入框」为准：出现且值正确，就说明是定时发布。
+        # 单选框的 DOM 结构随版本变化，只作为辅助判断。
+        if not state.get("hasScheduleTime"):
             failed.append("已选定时发布")
         elif (state.get("scheduleTimeValue") or "")[:16] != scheduled_at[:16]:
             failed.append("定时时间正确")
+        elif state.get("immediateChecked") is True:
+            failed.append("已选定时发布")
     elif state.get("immediateChecked") is not True:
         failed.append("已选立即发布")
     return failed
