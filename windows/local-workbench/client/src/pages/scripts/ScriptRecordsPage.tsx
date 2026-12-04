@@ -14,6 +14,7 @@ import {
   Sparkles,
   Download,
   Trash2,
+  ClipboardCopy,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { logger } from '@lark-apaas/client-toolkit/logger';
@@ -50,6 +51,7 @@ import * as accountsApi from '@client/src/api/accounts';
 import * as clientsApi from '@client/src/api/clients';
 import * as topicsApi from '@client/src/api/topics';
 import { extractErrorMessage } from '@client/src/utils/error-message';
+import { extractScriptSection, SCRIPT_SECTIONS } from '@client/src/utils/script-sections';
 import type {
   Script,
   Account,
@@ -389,6 +391,21 @@ const ScriptRecordsPage: React.FC = () => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
     return mins > 0 ? `${mins}分${secs}秒` : `${secs}秒`;
+  };
+
+  const copyJianyingDraft = async () => {
+    if (!selectedScript) return;
+    const section = extractScriptSection(selectedScript.content, SCRIPT_SECTIONS.jianying);
+    if (!section) {
+      toast.error('这个脚本还没有【剪映指令】段，重新生成一次即可带上');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(section);
+      toast.success('剪映指令已复制，可直接粘到剪映助手');
+    } catch {
+      toast.error('复制失败，请手动选中文本复制');
+    }
   };
 
   const exportOralDraft = () => {
@@ -763,6 +780,10 @@ const ScriptRecordsPage: React.FC = () => {
                   <Button variant="outline" onClick={() => setAiEditOpen(true)}>
                     <Sparkles size={14} />
                     AI 修改
+                  </Button>
+                  <Button variant="outline" onClick={copyJianyingDraft}>
+                    <ClipboardCopy size={14} />
+                    复制剪映指令
                   </Button>
                   <Button variant="outline" onClick={exportOralDraft}>
                     导出口播逐字稿

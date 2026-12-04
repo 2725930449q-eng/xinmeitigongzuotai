@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Download, Loader2, Save, Sparkles } from 'lucide-react';
+import { ArrowLeft, Check, ClipboardCopy, Download, Loader2, Save, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
@@ -10,6 +10,7 @@ import { Input } from '@client/src/components/ui/input';
 import { Label } from '@client/src/components/ui/label';
 import * as scriptsApi from '@client/src/api/scripts';
 import { extractErrorMessage } from '@client/src/utils/error-message';
+import { extractScriptSection, SCRIPT_SECTIONS } from '@client/src/utils/script-sections';
 import { CONTENT_FORMAT_LABELS, SCRIPT_STATUS_LABELS, type Script, type ScriptStatus } from '@shared/api.interface';
 
 const statusClass: Record<string, string> = {
@@ -61,6 +62,20 @@ export default function ScriptEditorPage() {
     onError: (e) => toast.error(extractErrorMessage(e, 'AI 修改失败')),
   });
 
+  const copyJianying = async () => {
+    const section = extractScriptSection(content, SCRIPT_SECTIONS.jianying);
+    if (!section) {
+      toast.error('这个脚本还没有【剪映指令】段，重新生成一次即可带上');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(section);
+      toast.success('剪映指令已复制，可直接粘到剪映助手');
+    } catch {
+      toast.error('复制失败，请手动选中文本复制');
+    }
+  };
+
   const exportOral = () => {
     if (!script) return;
     const match = content.match(/【口播逐字稿】([\s\S]*)/);
@@ -72,7 +87,7 @@ export default function ScriptEditorPage() {
   if (isLoading || !script) return <div className="p-8 flex items-center gap-2"><Loader2 className="animate-spin" />正在读取脚本…</div>;
   const status = String(script.status);
   return <div className="p-6 space-y-6 max-w-[1400px]">
-    <div className="flex items-center justify-between gap-4"><div className="flex items-center gap-3"><Button variant="ghost" onClick={() => navigate('/scripts/records')}><ArrowLeft size={16} />返回脚本记录</Button><h1 className="text-2xl font-bold">脚本编辑</h1><Badge variant="outline" className={statusClass[status]}>{SCRIPT_STATUS_LABELS[status as ScriptStatus] ?? status}</Badge></div><div className="flex gap-2"><Button variant="outline" onClick={exportOral}><Download size={16} />导出口播逐字稿</Button>{status !== 'approved' && <Button onClick={() => approveMutation.mutate()} disabled={approveMutation.isPending}><Check size={16} />确认已修改完毕</Button>}</div></div>
+    <div className="flex items-center justify-between gap-4"><div className="flex items-center gap-3"><Button variant="ghost" onClick={() => navigate('/scripts/records')}><ArrowLeft size={16} />返回脚本记录</Button><h1 className="text-2xl font-bold">脚本编辑</h1><Badge variant="outline" className={statusClass[status]}>{SCRIPT_STATUS_LABELS[status as ScriptStatus] ?? status}</Badge></div><div className="flex gap-2"><Button variant="outline" onClick={copyJianying}><ClipboardCopy size={16} />复制剪映指令</Button><Button variant="outline" onClick={exportOral}><Download size={16} />导出口播逐字稿</Button>{status !== 'approved' && <Button onClick={() => approveMutation.mutate()} disabled={approveMutation.isPending}><Check size={16} />确认已修改完毕</Button>}</div></div>
     {status === 'in_progress' && <Card className="border-blue-500/30"><CardContent className="py-4 text-blue-300">后台正在创作脚本，页面会自动刷新进度。创作完成后可在此审核。</CardContent></Card>}
     {status === 'failed' && <Card className="border-red-500/30"><CardContent className="py-4 text-red-300">本次脚本创作失败，可以返回记录页重新发起创作。</CardContent></Card>}
     <div className="grid gap-6 lg:grid-cols-[320px_1fr]">

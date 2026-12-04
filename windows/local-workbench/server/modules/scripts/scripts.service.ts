@@ -438,7 +438,7 @@ export class ScriptsService implements OnModuleInit {
     const script = await this.findOne(id);
     const request = instruction.trim();
     if (!request) throw new BadRequestException('请输入希望 AI 调整的内容');
-    const prompt = `你是脚本编辑专家。请在不改变选题核心事实、账号定位和合规边界的前提下，按用户要求修改脚本。\n\n原脚本：\n${script.content}\n\n用户修改要求：\n${request}\n\n要求：保留标题、内容结构、标签、思考角度和完整口播逐字稿；如果修改影响逐字稿，必须同步更新逐字稿。只输出修改后的完整脚本，不要解释修改过程。`;
+    const prompt = `你是脚本编辑专家。请在不改变选题核心事实、账号定位和合规边界的前提下，按用户要求修改脚本。\n\n原脚本：\n${script.content}\n\n用户修改要求：\n${request}\n\n要求：保留标题、内容结构、标签、剪映指令、思考角度和完整口播逐字稿；如果修改影响逐字稿或画面重点，必须同步更新【剪映指令】。只输出修改后的完整脚本，不要解释修改过程。`;
     const stream = (await this.capabilityService.load(OPERATION_ASSISTANT_PLUGIN_ID).callStream('textGenerate', { user_prompt: prompt })) as AsyncIterable<NewMediaOperationAssistantOneOutput>;
     let content = '';
     for await (const chunk of stream) content += chunk.content ?? chunk.response ?? '';
@@ -540,8 +540,8 @@ export class ScriptsService implements OnModuleInit {
 - 用户指定选题角度：${angle || '请结合选题和完整规划判断最佳角度'}
 - 用户指定内容时长：${durationSeconds ? `${durationSeconds}秒` : '根据平台和选题合理安排'}${accountInfo}${clientSection}
 
-## 输出格式（只输出这三部分，不要分镜、不要画面描述、不要时长建议）
-请严格按以下三段输出，用【】标记：
+## 输出格式（只输出这四部分，不要分镜表、不要时间码、不要表格）
+请严格按以下四段输出，用【】标记：
 
 【标题】
 一句话标题，不超过 30 字，直接、有信息量，不要书名号。
@@ -552,13 +552,23 @@ ${bodyInstruction}
 【标签】
 5-8 个话题标签，全部以 # 开头，用空格分隔，例如：#AI出海 #跨境物流 #外贸获客
 
+【剪映指令】
+一段可以直接粘贴给「剪映助手 / 豆包工作剪映插件」的自然语言剪辑指令，用完整句子写，覆盖：
+- 素材处理：删掉语气词、停顿、重复和读错的地方，保留哪些镜头；
+- 字幕：字号、位置、是否需要描边或底色；
+- 重点强调：哪几句要放大、加花字或加音效；
+- 声音：背景音乐风格与音量，是否需要压掉环境噪音；
+- 节奏与画幅：整体语速氛围、横屏还是竖屏。
+用一整段口语化的中文描述，不要分镜表、不要时间码、不要序号列表。
+
 ## 创作要求
 1. ${bodyRule}
 2. 语言口语化，符合短视频表达习惯，避免书面腔和长句；
 3. 贴合账号人设风格、目标人群和客户业务；
 4. 正文要让观众听完/看完能拿到具体信息，不要空话套话；
-5. 不得违背方案、内容规划、账号档案、客户资料和合规禁忌；联网参考只能作为补充，无法核验的事实要标注待核实。
+5. 不得违背方案、内容规划、账号档案、客户资料和合规禁忌；联网参考只能作为补充，无法核验的事实要标注待核实；
+6. 【剪映指令】必须与正文内容一致，只描述剪辑做法，不得新增正文里没有的观点或数据。
 
-请直接输出这三部分内容，不要任何额外说明、不要 Markdown 代码块。`;
+请直接输出这四部分内容，不要任何额外说明、不要 Markdown 代码块。`;
   }
 }

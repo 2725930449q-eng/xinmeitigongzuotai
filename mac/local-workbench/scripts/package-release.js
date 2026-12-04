@@ -28,7 +28,7 @@ const EXCLUDE_DIRS = new Set([
 /** 永不打包的文件 */
 const EXCLUDE_FILES = new Set([
   '.env', '.env.local', '.env.development', '.env.production',
-  'tasks.db', 'postgres.log', '.DS_Store', 'Thumbs.db',
+  'tasks.db', 'postgres.log', '.DS_Store', 'Thumbs.db', '.spark_project',
 ]);
 
 const EXCLUDE_EXT = new Set(['.log', '.dump', '.sqlite', '.db', '.tsbuildinfo', '.pyc']);
