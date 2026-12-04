@@ -19,10 +19,40 @@ function pickLogFile() {
 
 let activeLogFile = pickLogFile();
 
+/** 日志超过 5MB 就滚动一次，避免无限增长把磁盘写满 */
+const MAX_LOG_BYTES = 5 * 1024 * 1024;
+
+function rotateIfNeeded(file) {
+  try {
+    const stat = fs.statSync(file);
+    if (stat.size < MAX_LOG_BYTES) return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    fs.renameSync(file, file.replace(/\.log$/, `.${stamp}.log`));
+    // 只保留最近 5 个归档
+    const dir = path.dirname(file);
+    const base = path.basename(file).replace(/\.log$/, '');
+    const archives = fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith(`${base}.`) && name.endsWith('.log'))
+      .sort();
+    while (archives.length > 5) {
+      const oldest = archives.shift();
+      try {
+        fs.unlinkSync(path.join(dir, oldest));
+      } catch {
+        /* 忽略 */
+      }
+    }
+  } catch {
+    /* 文件不存在或不可访问，忽略 */
+  }
+}
+
 function writeLog(text) {
   const candidates = [activeLogFile, path.join(logDir, `supervisor-${Date.now()}.log`)];
   for (const file of candidates) {
     try {
+      rotateIfNeeded(file);
       fs.appendFileSync(file, text);
       activeLogFile = file;
       return;
