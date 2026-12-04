@@ -6,6 +6,7 @@
 from playwright.sync_api import sync_playwright, BrowserContext, Page
 from pathlib import Path
 import subprocess
+import os
 import time
 
 BROWSER_DATA_DIR = Path(__file__).parent.parent / "browser_data_sph"
@@ -870,13 +871,25 @@ def _schedule_input_point(frame):
 
 
 def _calendar_visible(frame) -> bool:
+    """日历是否真的打开。
+
+    注意：时/分选择面板同样有几十个数字，只数数字会误判成日历，
+    所以这里要求必须先找到「日 一 二 三 四 五 六」这样的星期表头。
+    """
     try:
-        count = frame.evaluate("""() => {
+        return bool(frame.evaluate("""() => {
+            const all = Array.from(document.querySelectorAll('div, section, ul, table'));
+            const hasWeekday = all.some(el => {
+                const t = (el.innerText || '').replace(/\\s+/g, '');
+                if (!t.includes('一二三四五六') || !t.includes('日')) return false;
+                return (el.innerText || '').length >= 14;
+            });
+            if (!hasWeekday) return false;
             const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-            return Array.from(document.querySelectorAll('*')).filter(el =>
+            const nums = Array.from(document.querySelectorAll('*')).filter(el =>
                 el.children.length === 0 && /^\\d{1,2}$/.test((el.innerText || '').trim()) && vis(el)).length;
-        }""")
-        return (count or 0) >= 15
+            return nums >= 15;
+        }"""))
     except Exception:
         return False
 
@@ -897,7 +910,7 @@ def _calendar_point(frame, day):
         if (!cells.length) return null;
         const ranked = cells.map(el => {
             const cls = (el.className || '').toString();
-            return {el, skip: /disabled|gray|grey|prev|next|outside|other/i.test(cls)};
+            return {el, skip: /disabled|gray|grey|faded|prev|next|outside|other|not-current/i.test(cls)};
         });
         const pick = ranked.find(item => !item.skip) || ranked[0];
         const r = pick.el.getBoundingClientRect();
@@ -906,6 +919,11 @@ def _calendar_point(frame, day):
 
 
 def _month_title(frame) -> str:
+    """读日历当前年月。
+
+    之前只取「文本最短」的候选容器，而它恰好不含年月标题，
+    于是永远返回空字符串，翻月逻辑会误判成方向未知。
+    """
     try:
         return frame.evaluate("""() => {
             const all = Array.from(document.querySelectorAll('div, section, ul, table'));
@@ -914,9 +932,12 @@ def _month_title(frame) -> str:
                 return t.includes('一二三四五六') && t.includes('日');
             });
             if (!cands.length) return '';
-            cands.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-            const m = (cands[0].innerText || '').match(/(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月/);
-            return m ? `${m[1]}-${m[2]}` : '';
+            const titles = [];
+            for (const el of cands) {
+                const m = (el.innerText || '').match(/(\\d{4})\\s*年\\s*(\\d{1,2})\\s*月/);
+                if (m) titles.push(`${m[1]}-${m[2]}`);
+            }
+            return titles.length ? titles[titles.length - 1] : '';
         }""") or ""
     except Exception:
         return ""
@@ -1189,6 +1210,42 @@ def _scroll_time_to_value(frame, want: str, index: int):
     return point
 
 
+def _js_click_day(frame, day) -> bool:
+    """兜底：用 JS 直接触发日期格子的 click。
+
+    鼠标坐标偶尔会落在被遮挡的位置（两个月份的格子叠在一起时尤其明显），
+    这时值不会变化；直接调用元素的 click() 更可靠。
+    """
+    try:
+        return bool(frame.evaluate("""(day) => {
+            const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const all = Array.from(document.querySelectorAll('div, section, ul, table'));
+            const cands = all.filter(el => {
+                const t = (el.innerText || '').replace(/\\s+/g, '');
+                return t.includes('一二三四五六') && t.includes('日');
+            });
+            if (!cands.length) return false;
+            cands.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+            for (const cal of cands) {
+                const cells = Array.from(cal.querySelectorAll('a, div, span, td')).filter(el =>
+                    (el.innerText || '').trim() === String(day) && vis(el));
+                const usable = cells.filter(el => {
+                    const cls = (el.className || '').toString();
+                    return !/disabled|gray|grey|faded|prev|next|outside|other|not-current/i.test(cls);
+                });
+                const target = usable[0] || cells[0];
+                if (target) {
+                    target.click();
+                    if (target.parentElement) target.parentElement.click();
+                    return true;
+                }
+            }
+            return false;
+        }""", day))
+    except Exception:
+        return False
+
+
 def set_scheduled(page: Page, scheduled_at: str = None):
     """视频号定时（1-5 步，全部真实鼠标点击）：
     1 点发表时间 → 2 选日期 → 3 点时刻框 → 4 选时分 → 5 点空白确认后回读
@@ -1200,6 +1257,9 @@ def set_scheduled(page: Page, scheduled_at: str = None):
     target = scheduled_at.strip()[:16]
     date_part, _, hm = target.partition(" ")
     year, month, day = date_part.split("-")
+    # 日历格子显示的是 "4" 而不是 "04"：点日期时要去掉前导零，
+    # 否则 _calendar_point 永远找不到格子（这正是 12 月 4 日/5 日点不中的原因）
+    day = str(int(day))
     hour, minute = hm.split(":")
     print(f"📅  设为定时发表: {target}")
 
@@ -1228,51 +1288,61 @@ def set_scheduled(page: Page, scheduled_at: str = None):
         raise RuntimeError("视频号：点「发表时间」后日历没有弹出")
     print("   日历已弹出")
 
-    # 弹层底部的「时间 + 时钟图标」常在视口之外，先滚一点把它露出来
-    for _ in range(4):
-        in_view = frame.evaluate("""() => {
-            const vis = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-            const leaves = Array.from(document.querySelectorAll('*')).filter(el =>
-                el.children.length === 0 && /^\d{1,2}:\d{2}$/.test((el.innerText || '').trim()) && vis(el));
-            if (!leaves.length) return false;
-            const r = leaves[leaves.length - 1].getBoundingClientRect();
-            return r.bottom <= window.innerHeight - 20;
+    # 面板可能落在视口外：用脚本把它滚进视野（不要用滚轮，滚轮会让弹层收起）
+    try:
+        frame.evaluate("""() => {
+            const panel = document.querySelector('[class*="picker__panel"]');
+            if (panel) panel.scrollIntoView({ block: 'center' });
         }""")
-        if in_view:
-            break
-        try:
-            page.mouse.wheel(0, 220)
-        except Exception:
-            pass
         time.sleep(0.6)
+    except Exception:
+        pass
 
-    # 翻月
+    # 翻月：读不到当前月份时不要盲翻，否则会把日历翻到别的月份
     want = f"{year}-{int(month)}"
     for _ in range(4):
         cur = _month_title(frame)
-        if cur == want:
+        if not cur or cur == want:
             break
-        go_next = True
-        if cur:
-            cy, cm = cur.split("-")
-            go_next = (int(year), int(month)) > (int(cy), int(cm))
+        cy, cm = cur.split("-")
+        go_next = (int(year), int(month)) > (int(cy), int(cm))
         if not _shift_month_click(page, frame, go_next):
             break
         time.sleep(1)
 
     # 步骤2：点日期
-    picked = False
-    for attempt in range(3):
-        point = _calendar_point(frame, day)
-        if not _click_at(page, point):
-            time.sleep(1)
-            continue
-        time.sleep(1.2)
-        value = _read_schedule_value_safe_f(frame)
-        if value.startswith(date_part):
-            picked = True
-            print(f"   已选日期 {date_part}（第 {attempt + 1} 次生效）")
-            break
+
+    current = _read_schedule_value_safe_f(frame)
+    if current.startswith(date_part):
+        print(f"   日期已是 {date_part}（平台默认选中），跳过点击")
+        picked = True
+    else:
+        picked = False
+        for attempt in range(4):
+            # 日历没打开（可能点到了时间区域，弹出的是时/分列），先重新唤起日历
+            if not _calendar_visible(frame):
+                point = _schedule_input_point(frame)
+                if point:
+                    _click_at(page, (point[0] - 40, point[1]))
+                    time.sleep(1.2)
+            # 优先 JS 触发：不受浮层遮挡与坐标偏移影响
+            _js_click_day(frame, day)
+            time.sleep(1.0)
+            value = _read_schedule_value_safe_f(frame)
+            if value.startswith(date_part):
+                picked = True
+                print(f"   已选日期 {date_part}（第 {attempt + 1} 次生效，JS 点击）")
+                break
+            # 退回真实鼠标点击
+            point = _calendar_point(frame, day)
+            if _click_at(page, point):
+                time.sleep(1.2)
+                value = _read_schedule_value_safe_f(frame)
+                if value.startswith(date_part):
+                    picked = True
+                    print(f"   已选日期 {date_part}（第 {attempt + 1} 次生效，鼠标点击）")
+                    break
+            time.sleep(0.8)
     if not picked:
         raise RuntimeError(
             f"视频号：未能选中日期 {date_part}（当前 {_read_schedule_value_safe_f(frame)!r}）"
