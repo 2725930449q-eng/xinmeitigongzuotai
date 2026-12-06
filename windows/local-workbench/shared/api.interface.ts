@@ -767,6 +767,17 @@ export interface Script {
   content: string;
   durationSeconds?: number;
   shotCount?: number;
+  /** 剪映指令的结构化拆分（旧脚本可能为空） */
+  editInstruction?: {
+    material?: string;
+    subtitle?: string;
+    emphasis?: string;
+    audio?: string;
+    rhythm?: string;
+    raw?: string;
+  };
+  /** 本篇使用的开场钩子 */
+  hook?: string;
   status: WorkflowStatus | ScriptStatus;
   aiGenerated: boolean;
   createdAt: string;

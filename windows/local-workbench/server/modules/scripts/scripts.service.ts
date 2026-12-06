@@ -18,6 +18,7 @@ import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
 import { PersonasService } from '../personas/personas.service';
 import { WritingMethodsService } from '../writing-methods/writing-methods.service';
 import { buildHookTypeList, buildWritingRules, checkBanned, BANNED_PHRASES } from './writing-rules';
+import { parseEditInstruction } from './edit-instruction';
 import type { CreateScriptDto, UpdateScriptDto, ScriptQueryDto } from './scripts.dto';
 import type { NewMediaOperationAssistantOneOutput } from '@shared/plugin-types';
 
@@ -155,6 +156,8 @@ export class ScriptsService implements OnModuleInit {
       content: row.scripts.content,
       durationSeconds: row.scripts.durationSeconds ?? undefined,
       shotCount: row.scripts.shotCount ?? undefined,
+      editInstruction: (row.scripts.editInstruction as Record<string, string>) ?? {},
+      hook: row.scripts.hook ?? undefined,
       status: row.scripts.status as Script['status'],
       aiGenerated: row.scripts.aiGenerated,
       createdAt: row.scripts.createdAt.toISOString(),
@@ -188,6 +191,8 @@ export class ScriptsService implements OnModuleInit {
       content: row.scripts.content,
       durationSeconds: row.scripts.durationSeconds ?? undefined,
       shotCount: row.scripts.shotCount ?? undefined,
+      editInstruction: (row.scripts.editInstruction as Record<string, string>) ?? {},
+      hook: row.scripts.hook ?? undefined,
       status: row.scripts.status as Script['status'],
       aiGenerated: row.scripts.aiGenerated,
       createdAt: row.scripts.createdAt.toISOString(),
@@ -542,9 +547,18 @@ export class ScriptsService implements OnModuleInit {
     // 每约 100 字一个镜头
     const shotCount = Math.max(3, Math.round(charCount / 100));
 
+    const editInstruction = parseEditInstruction(content);
+
     await this.db
       .update(scripts)
-      .set({ content, durationSeconds, shotCount, status: 'pending' })
+      .set({
+        content,
+        durationSeconds,
+        shotCount,
+        editInstruction: editInstruction as unknown as Record<string, unknown>,
+        hook: hook ? hook.slice(0, 255) : null,
+        status: 'pending',
+      })
       .where(eq(scripts.id, draftId));
     this.logger.log(`脚本后台创作完成，scriptId=${draftId}`);
     } catch (error) {
@@ -681,13 +695,13 @@ ${bodyInstruction}
 5-8 个话题标签，全部以 # 开头，用空格分隔，例如：#AI出海 #跨境物流 #外贸获客
 
 【剪映指令】
-一段可以直接粘贴给「剪映助手 / 豆包工作剪映插件」的自然语言剪辑指令，用完整句子写，覆盖：
-- 素材处理：删掉语气词、停顿、重复和读错的地方，保留哪些镜头；
-- 字幕：字号、位置、是否需要描边或底色；
-- 重点强调：哪几句要放大、加花字或加音效；
-- 声音：背景音乐风格与音量，是否需要压掉环境噪音；
-- 节奏与画幅：整体语速氛围、横屏还是竖屏。
-用一整段口语化的中文描述，不要分镜表、不要时间码、不要序号列表。
+按下面 5 个固定小标题逐行写，每行一句到三句，可以直接粘贴给「剪映助手 / 豆包工作剪映插件」：
+素材处理：删掉哪些（语气词、停顿、重复、读错），保留哪些镜头
+字幕：字号、位置、描边或底色
+重点强调：哪几句放大、加花字或加音效
+声音：背景音乐风格与音量、是否降噪
+节奏画幅：整体语速氛围、横屏还是竖屏
+不要分镜表、不要时间码、不要序号列表。
 
 ## 创作要求
 1. ${bodyRule}

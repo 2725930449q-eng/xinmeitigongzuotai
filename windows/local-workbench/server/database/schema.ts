@@ -597,6 +597,9 @@ export const scripts = pgTable("scripts", {
   content: text("content").notNull(),
   durationSeconds: integer("duration_seconds"),
   shotCount: integer("shot_count"),
+  /** @type {{ material: string; subtitle: string; emphasis: string; audio: string; rhythm: string; raw: string }} */
+  editInstruction: jsonb("edit_instruction").notNull().default('{}'),
+  hook: varchar("hook", { length: 255 }),
   status: varchar("status", { length: 50 }).notNull().default('pending'),
   aiGenerated: boolean("ai_generated").notNull().default(false),
   // System field: Creation time (auto-filled, do not modify)
