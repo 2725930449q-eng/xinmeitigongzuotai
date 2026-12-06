@@ -67,7 +67,12 @@ export class LocalCapabilityService {
     }
 
     const messages = this.buildMessages(pluginId, action, input);
-    const content = await this.requestCompletion(messages, false, action);
+    const content = await this.requestCompletion(
+        messages,
+        false,
+        action,
+        Number(input.temperature ?? NaN),
+      );
     if (action === 'textToJson') {
       return validateStructuredOutput(pluginId, this.parseJsonContent(content), input);
     }
@@ -87,7 +92,7 @@ export class LocalCapabilityService {
     }
 
     const messages = this.buildMessages(pluginId, action, input);
-    return this.requestStream(messages, action);
+    return this.requestStream(messages, action, Number(input.temperature ?? NaN));
   }
 
   private async searchWeb(query: string): Promise<string> {
@@ -175,6 +180,7 @@ export class LocalCapabilityService {
     messages: ChatMessage[],
     stream: boolean,
     action: string,
+    temperature?: number,
   ): Promise<string> {
     if (!this.apiKey) {
       throw new Error('未配置 AI 密钥，请到「设置 → AI 接口配置」填写并测试连接。');
@@ -220,6 +226,7 @@ export class LocalCapabilityService {
   private async *requestStream(
     messages: ChatMessage[],
     action: string,
+    temperature?: number,
   ): AsyncIterable<StreamChunk> {
     if (!this.apiKey) {
       throw new Error('未配置 AI 密钥，请到「设置 → AI 接口配置」填写并测试连接。');

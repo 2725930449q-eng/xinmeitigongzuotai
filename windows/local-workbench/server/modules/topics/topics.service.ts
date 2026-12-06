@@ -372,6 +372,8 @@ export class TopicsService {
         operation_plan: operationPlanWithSearch,
         topic_count: String(topicCount),
         topic_direction: topicDirection,
+        // 选题要发散，用高温；脚本写正文再用低温收敛
+        temperature: 0.9,
       })) as TopicGeneratorOutput;
 
     this.logger.log(

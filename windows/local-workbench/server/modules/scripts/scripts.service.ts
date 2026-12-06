@@ -16,11 +16,16 @@ import { scripts, topics, accounts, clients, contentPlans, plans, planningDocume
 import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.interface';
 import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
 import { PersonasService } from '../personas/personas.service';
+import { buildHookTypeList, buildWritingRules, checkBanned, BANNED_PHRASES } from './writing-rules';
 import type { CreateScriptDto, UpdateScriptDto, ScriptQueryDto } from './scripts.dto';
 import type { NewMediaOperationAssistantOneOutput } from '@shared/plugin-types';
 
 const OPERATION_ASSISTANT_PLUGIN_ID = 'new_media_operation_assistant_1';
 const WEB_SEARCH_PLUGIN_ID = 'new_media_web_search_assistant_1';
+const HOOK_PLUGIN_ID = 'script_hook_generator_1';
+/** 写正文用低温收敛，出钩子用高温发散 */
+const SCRIPT_TEMPERATURE = 0.6;
+const HOOK_TEMPERATURE = 0.95;
 
 @Injectable()
 export class ScriptsService implements OnModuleInit {
@@ -291,6 +296,80 @@ export class ScriptsService implements OnModuleInit {
     }
   }
 
+  /** 调用流式生成，返回完整正文 */
+  private async streamScript(prompt: string, temperature: number): Promise<string> {
+    const stream = (await this.capabilityService
+      .load(OPERATION_ASSISTANT_PLUGIN_ID)
+      .callStream('textGenerate', {
+        user_prompt: prompt,
+        temperature,
+      })) as AsyncIterable<NewMediaOperationAssistantOneOutput>;
+
+    let content = '';
+    for await (const chunk of stream) {
+      content += chunk.content ?? chunk.response ?? '';
+    }
+    return content;
+  }
+
+  /** 先出 5 个开场钩子，选第一个（没有就用 null 退回自由发挥） */
+  private async pickOpeningHook(args: {
+    topicTitle: string;
+    coreHook: string;
+    account: {
+      accountName: string;
+      accountPositioning: string;
+      targetAudience: string;
+      personaStyle: string;
+    } | null;
+    clientInfo: { businessProduct: string; coreSellingPoints: string; industry: string } | null;
+    personaContext: string | null;
+  }): Promise<string | null> {
+    try {
+      const prompt = [
+        '请为下面这条短视频选题生成 5 个开场钩子。',
+        '',
+        '【选题】',
+        `标题：${args.topicTitle}`,
+        `核心看点：${args.coreHook || '无'}`,
+        args.account
+          ? `账号：${args.account.accountName}（${args.account.accountPositioning}）｜人群：${args.account.targetAudience}`
+          : '',
+        args.clientInfo
+          ? `业务：${args.clientInfo.businessProduct}｜行业：${args.clientInfo.industry}`
+          : '',
+        args.personaContext ? `\n【人物设定（摘要）】\n${args.personaContext.slice(0, 800)}` : '',
+        '',
+        '【可用的钩子类型】',
+        buildHookTypeList(),
+        '',
+        '【硬性要求】',
+        '1. 每个钩子不超过 22 个字，必须能直接念出来；',
+        '2. 第一句就要抓人，不许寒暄、不许自我介绍；',
+        `3. 禁止出现这些词：${BANNED_PHRASES.slice(0, 30).join('、')}；`,
+        '4. 5 个钩子的切入角度必须明显不同，不要只换词。',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const result = (await this.capabilityService
+        .load(HOOK_PLUGIN_ID)
+        .call('textToJson', { user_prompt: prompt, temperature: HOOK_TEMPERATURE })) as {
+        hooks?: { type: string; text: string; why: string }[];
+      };
+
+      const hooks = (result.hooks ?? []).filter((item) => (item.text ?? '').trim().length > 0);
+      if (hooks.length === 0) return null;
+      this.logger.log(`钩子候选：${hooks.map((item) => item.text).join(' / ')}`);
+      return hooks[0].text.trim();
+    } catch (error) {
+      this.logger.warn(
+        `钩子生成失败，退回自由开头：${error instanceof Error ? error.message : String(error)}`,
+      );
+      return null;
+    }
+  }
+
   private async generateInBackground(dto: { topicId: string; scriptType?: string; angle?: string; durationSeconds?: number }, draftId: string): Promise<void> {
     try {
     // 1. 查询选题 + 账号信息
@@ -385,7 +464,15 @@ export class ScriptsService implements OnModuleInit {
       );
     }
 
-    // 3. 构造 prompt
+    // 3. 先出钩子（高温发散），再按钩子写正文（低温收敛）
+    const hook = await this.pickOpeningHook({
+      topicTitle: topic.title,
+      coreHook: topic.coreHook ?? '',
+      account,
+      clientInfo,
+      personaContext,
+    });
+
     const userPrompt = this.buildScriptPrompt(
       topic.title,
       topic.coreHook ?? '',
@@ -396,6 +483,7 @@ export class ScriptsService implements OnModuleInit {
       dto.durationSeconds,
       planning,
       personaContext,
+      hook,
     );
 
     const webSearch = (await this.capabilityService
@@ -403,29 +491,35 @@ export class ScriptsService implements OnModuleInit {
       .call('searchSummary', { query: `${topic.title} ${clientInfo?.industry ?? ''} 行业热点 用户痛点` })) as string;
     const enrichedPrompt = `${userPrompt}\n\n【联网参考（需核验）】\n${webSearch}`;
 
-    // 3. 调用 AI 流式生成
     this.logger.log(
-      `开始调用 AI 脚本生成插件，topicId=${dto.topicId}，类型=${scriptType}`,
+      `开始调用 AI 脚本生成插件，topicId=${dto.topicId}，类型=${scriptType}，钩子=${hook ?? '自动'}`,
     );
 
-    const stream = (await this.capabilityService
-      .load(OPERATION_ASSISTANT_PLUGIN_ID)
-      .callStream('textGenerate', {
-        user_prompt: enrichedPrompt,
-      })) as AsyncIterable<NewMediaOperationAssistantOneOutput>;
-
-    let content = '';
-    for await (const chunk of stream) {
-      content += chunk.content ?? chunk.response ?? '';
-    }
-
-    this.logger.log(
-      `AI 脚本生成完成，长度: ${content.length} 字符`,
-    );
-
+    let content = await this.streamScript(enrichedPrompt, SCRIPT_TEMPERATURE);
     if (!content.trim()) {
       throw new BadRequestException('AI 生成脚本内容为空，请重试');
     }
+
+    // 命中套话就整篇重写一次（只改词不算重写）
+    const banned = checkBanned(content);
+    if (banned.length > 0) {
+      this.logger.log(
+        `脚本命中套话 ${banned.length} 处（${banned.slice(0, 6).join('、')}），重写一次`,
+      );
+      const retryPrompt = `${enrichedPrompt}\n\n【重写要求】\n上一版出现了这些套话：${banned.join('、')}。请整篇重写：一个都不许再出现，开头、句式、结尾都要换，不要只替换几个词。`;
+      const retried = await this.streamScript(retryPrompt, SCRIPT_TEMPERATURE - 0.05);
+      if (retried.trim()) {
+        content = retried;
+        const stillBanned = checkBanned(content);
+        this.logger.log(
+          stillBanned.length > 0
+            ? `重写后仍命中 ${stillBanned.length} 处：${stillBanned.slice(0, 6).join('、')}`
+            : '重写后已无套话',
+        );
+      }
+    }
+
+    this.logger.log(`AI 脚本生成完成，长度: ${content.length} 字符`);
 
     // 4. 估算时长和镜头数（按内容长度粗估）
     const charCount = content.length;
@@ -496,6 +590,7 @@ export class ScriptsService implements OnModuleInit {
       executionNotes: string | null;
     } | null,
     personaContext?: string | null,
+    hook?: string | null,
   ): string {
     const typeLabel =
       CONTENT_FORMAT_LABELS[scriptType] ?? '短视频';
@@ -555,6 +650,8 @@ export class ScriptsService implements OnModuleInit {
 - 用户指定选题角度：${angle || '请结合选题和完整规划判断最佳角度'}
 - 用户指定内容时长：${durationSeconds ? `${durationSeconds}秒` : '根据平台和选题合理安排'}${accountInfo}${clientSection}
 ${personaContext ? `\n## 人物设定（这是账号出镜人，必须按他的判断标准和口吻写）\n${personaContext}\n` : ''}
+${hook ? `\n## 开场钩子（第一句必须用它，可微调语序，不得改变意思）\n"${hook}"\n` : ''}
+\n${buildWritingRules()}\n
 
 ## 输出格式（只输出这四部分，不要分镜表、不要时间码、不要表格）
 请严格按以下四段输出，用【】标记：
@@ -585,6 +682,7 @@ ${bodyInstruction}
 5. 不得违背方案、内容规划、账号档案、客户资料和合规禁忌；联网参考只能作为补充，无法核验的事实要标注待核实；
 6. 【剪映指令】必须与正文内容一致，只描述剪辑做法，不得新增正文里没有的观点或数据。
 7. 如果提供了【人物设定】：观点必须符合这个人的判断标准，语言要贴近他的表达习惯；原话样本可以化用，但不得整段照抄，不得编造他没有说过的话或没有经历过的案例。
+8. 如果提供了【开场钩子】：正文第一句必须直接使用它，不许在它前面加任何铺垫。
 
 请直接输出这四部分内容，不要任何额外说明、不要 Markdown 代码块。`;
   }

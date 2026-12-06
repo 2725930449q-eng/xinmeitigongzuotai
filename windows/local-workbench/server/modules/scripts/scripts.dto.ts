@@ -157,6 +157,11 @@ export class GenerateBatchScriptDto {
   @IsString()
   angle?: string;
 
+  /** 指定开场钩子（不传则自动生成并选第一个） */
+  @IsOptional()
+  @IsString()
+  hook?: string;
+
   @IsOptional()
   @Type(() => Number)
   @IsInt()

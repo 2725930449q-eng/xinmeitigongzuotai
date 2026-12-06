@@ -48,6 +48,10 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
       style: { sentence: 'string', words: ['string'], catchphrases: ['string'], taboo: ['string'] },
     },
   },
+  script_hook_generator_1: {
+    task: '为一条短视频选题生成 5 个开场钩子。每个钩子必须能直接念出来，不超过 22 个字，口语化，第一句就抓人。钩子类型从给定的类型里选，5 个角度要明显不同。禁止使用套话黑名单里的词，禁止"今天给大家""你有没有发现"这类开头。同时给出这个钩子为什么能抓住人（一句话）。',
+    shape: { hooks: [{ type: 'string', text: 'string', why: 'string' }] },
+  },
   persona_topic_angles_1: {
     task: '根据一条人物事件，生成 5 个适合做短视频的选题角度。必须从这个事件本身长出来，不要泛泛讲道理；角度之间要有明显差异。每个角度给出标题（不超过 22 字）、开场钩子（一句口语，能直接念）、切入角度（一句话说明怎么讲）。不得编造事件中没有的事实、数字或结果。',
     shape: { angles: [{ title: 'string', hook: 'string', angle: 'string' }] },
