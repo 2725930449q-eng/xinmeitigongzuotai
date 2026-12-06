@@ -600,6 +600,9 @@ export const scripts = pgTable("scripts", {
   /** @type {{ material: string; subtitle: string; emphasis: string; audio: string; rhythm: string; raw: string }} */
   editInstruction: jsonb("edit_instruction").notNull().default('{}'),
   hook: varchar("hook", { length: 255 }),
+  /** @type {{ plays: number; likes: number; comments: number; shares: number; collects: number; score: number; postId: string | null; platform: string | null; publishedAt: string | null; syncedAt: string }} */
+  performance: jsonb("performance").notNull().default('{}'),
+  performanceUpdatedAt: customTimestamptz("performance_updated_at", { precision: 3 }),
   status: varchar("status", { length: 50 }).notNull().default('pending'),
   aiGenerated: boolean("ai_generated").notNull().default(false),
   // System field: Creation time (auto-filled, do not modify)

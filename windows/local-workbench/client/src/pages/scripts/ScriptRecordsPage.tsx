@@ -14,8 +14,7 @@ import {
   Sparkles,
   Download,
   Trash2,
-  ClipboardCopy,
-} from 'lucide-react';
+  ClipboardCopy, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import { logger } from '@lark-apaas/client-toolkit/logger';
 import {
@@ -204,6 +203,22 @@ const ScriptRecordsPage: React.FC = () => {
   }, [allScripts, filteredAccountIdsByClient]);
 
   // Mutations
+  const syncPerformanceMutation = useMutation({
+    mutationFn: () => scriptsApi.syncPerformance(),
+    onSuccess: (result) => {
+      if (result.scanned === 0) {
+        toast.info('没有待回填的脚本（都已有数据，或还没有采集作品）');
+      } else if (result.updated === 0) {
+        toast.warning(`扫描 ${result.scanned} 篇，没有匹配到作品。先去复盘模块采集自己账号的作品`);
+      } else {
+        toast.success(`已回填 ${result.updated} 篇脚本的作品数据`);
+      }
+      queryClient.invalidateQueries({ queryKey: ['scripts'] });
+    },
+    onError: (error: unknown) => toast.error(extractErrorMessage(error, '同步作品数据失败')),
+    retry: false,
+  });
+
   const generateMutation = useMutation({
     mutationFn: () => scriptsApi.generate({
       topicId: generateTopicId,
@@ -436,7 +451,7 @@ const ScriptRecordsPage: React.FC = () => {
             浏览、筛选和确认所有脚本记录
           </p>
         </div>
-        <Button onClick={() => setGenerateOpen(true)}><Sparkles size={16} /> 创作脚本</Button>
+        <div className="flex items-center gap-2"><Button variant="outline" onClick={() => syncPerformanceMutation.mutate()} disabled={syncPerformanceMutation.isPending}><RefreshCw size={16} /> {syncPerformanceMutation.isPending ? '同步中…' : '同步作品数据'}</Button><Button onClick={() => setGenerateOpen(true)}><Sparkles size={16} /> 创作脚本</Button></div>
       </div>
 
       {/* 顶部筛选器 */}

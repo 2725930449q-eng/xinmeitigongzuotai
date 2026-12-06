@@ -104,3 +104,35 @@ export async function generate(
     throw error;
   }
 }
+
+export async function syncPerformance(accountId?: string): Promise<{
+  scanned: number;
+  matched: number;
+  updated: number;
+}> {
+  const res = await axiosForBackend.post('/api/scripts/sync-performance', { accountId });
+  return res.data;
+}
+
+export interface ScriptInsight {
+  id: string;
+  title: string;
+  hook: string | null;
+  accountId: string;
+  accountName: string | null;
+  plays: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  score: number;
+  syncedAt: string | null;
+}
+
+export async function getInsights(accountId?: string): Promise<{
+  total: number;
+  avgScore: number;
+  items: ScriptInsight[];
+}> {
+  const res = await axiosForBackend.get('/api/scripts/insights', { params: { accountId } });
+  return res.data;
+}

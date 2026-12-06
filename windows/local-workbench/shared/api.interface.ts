@@ -778,6 +778,19 @@ export interface Script {
   };
   /** 本篇使用的开场钩子 */
   hook?: string;
+  /** 作品表现（复盘数据回填） */
+  performance?: {
+    plays?: number;
+    likes?: number;
+    comments?: number;
+    shares?: number;
+    collects?: number;
+    score?: number;
+    postId?: string | null;
+    platform?: string | null;
+    publishedAt?: string | null;
+    syncedAt?: string;
+  };
   status: WorkflowStatus | ScriptStatus;
   aiGenerated: boolean;
   createdAt: string;

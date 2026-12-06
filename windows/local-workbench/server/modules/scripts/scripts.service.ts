@@ -11,8 +11,8 @@ import {
   CapabilityService,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { and, count, desc, eq, sql } from 'drizzle-orm';
-import { scripts, topics, accounts, clients, contentPlans, plans, planningDocuments } from '@server/database/schema';
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { scripts, topics, accounts, clients, contentPlans, plans, planningDocuments, accountPosts } from '@server/database/schema';
 import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.interface';
 import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
 import { PersonasService } from '../personas/personas.service';
@@ -158,6 +158,7 @@ export class ScriptsService implements OnModuleInit {
       shotCount: row.scripts.shotCount ?? undefined,
       editInstruction: (row.scripts.editInstruction as Record<string, string>) ?? {},
       hook: row.scripts.hook ?? undefined,
+      performance: (row.scripts.performance as Record<string, unknown>) ?? {},
       status: row.scripts.status as Script['status'],
       aiGenerated: row.scripts.aiGenerated,
       createdAt: row.scripts.createdAt.toISOString(),
@@ -193,6 +194,7 @@ export class ScriptsService implements OnModuleInit {
       shotCount: row.scripts.shotCount ?? undefined,
       editInstruction: (row.scripts.editInstruction as Record<string, string>) ?? {},
       hook: row.scripts.hook ?? undefined,
+      performance: (row.scripts.performance as Record<string, unknown>) ?? {},
       status: row.scripts.status as Script['status'],
       aiGenerated: row.scripts.aiGenerated,
       createdAt: row.scripts.createdAt.toISOString(),
@@ -378,6 +380,167 @@ export class ScriptsService implements OnModuleInit {
     }
   }
 
+  /**
+   * 把复盘采集到的作品数据回填到脚本。
+   * 匹配规则：同账号 + 标题完全一致，或一方包含另一方（长度≥8 字）。
+   */
+  async syncPerformance(accountId?: string): Promise<{
+    scanned: number;
+    matched: number;
+    updated: number;
+  }> {
+    const scriptConditions = [sql`${scripts.performance} = '{}'::jsonb`];
+    if (accountId) scriptConditions.push(eq(scripts.accountId, accountId));
+
+    const pending = await this.db
+      .select({
+        id: scripts.id,
+        accountId: scripts.accountId,
+        title: scripts.title,
+      })
+      .from(scripts)
+      .where(and(...scriptConditions))
+      .limit(500);
+
+    if (pending.length === 0) {
+      return { scanned: 0, matched: 0, updated: 0 };
+    }
+
+    const accountIds = [...new Set(pending.map((item) => item.accountId))];
+    const posts = await this.db
+      .select()
+      .from(accountPosts)
+      .where(inArray(accountPosts.accountId, accountIds))
+      .limit(2000);
+
+    const normalize = (value: string) =>
+      value.replace(/[\s#，。！？、,.!?"'“”‘’]/g, '').toLowerCase();
+
+    let matched = 0;
+    let updated = 0;
+
+    for (const script of pending) {
+      const scriptTitle = normalize(script.title);
+      if (scriptTitle.length < 4) continue;
+
+      const hit = posts.find((post) => {
+        if (post.accountId !== script.accountId) return false;
+        const postTitle = normalize(post.title ?? '');
+        if (postTitle.length < 4) return false;
+        if (postTitle === scriptTitle) return true;
+        const shorter = postTitle.length <= scriptTitle.length ? postTitle : scriptTitle;
+        const longer = postTitle.length <= scriptTitle.length ? scriptTitle : postTitle;
+        return shorter.length >= 8 && longer.includes(shorter);
+      });
+
+      if (!hit) continue;
+      matched += 1;
+
+      const score = Math.round(
+        hit.plays * 0.5 + hit.likes * 5 + hit.comments * 10 + hit.shares * 15 + hit.collects * 8,
+      );
+      const performance = {
+        plays: hit.plays,
+        likes: hit.likes,
+        comments: hit.comments,
+        shares: hit.shares,
+        collects: hit.collects,
+        score,
+        postId: hit.id,
+        platform: hit.platform,
+        publishedAt: hit.publishedAt ? hit.publishedAt.toISOString() : null,
+        syncedAt: new Date().toISOString(),
+      };
+
+      await this.db
+        .update(scripts)
+        .set({ performance, performanceUpdatedAt: new Date(), updatedAt: new Date() })
+        .where(eq(scripts.id, script.id));
+
+      if (!hit.scriptId) {
+        await this.db
+          .update(accountPosts)
+          .set({ scriptId: script.id, linkStatus: 'linked', updatedAt: new Date() })
+          .where(eq(accountPosts.id, hit.id));
+      }
+      updated += 1;
+    }
+
+    this.logger.log(
+      `脚本数据回流：扫描 ${pending.length}，匹配 ${matched}，更新 ${updated}`,
+    );
+    return { scanned: pending.length, matched, updated };
+  }
+
+  /** 表现最好的脚本（供复盘看板与 few-shot 样本） */
+  async insights(accountId?: string) {
+    const conditions = [sql`${scripts.performance} <> '{}'::jsonb`];
+    if (accountId) conditions.push(eq(scripts.accountId, accountId));
+
+    const rows = await this.db
+      .select({
+        id: scripts.id,
+        title: scripts.title,
+        hook: scripts.hook,
+        accountId: scripts.accountId,
+        performance: scripts.performance,
+        performanceUpdatedAt: scripts.performanceUpdatedAt,
+        accountName: accounts.accountName,
+      })
+      .from(scripts)
+      .leftJoin(accounts, eq(scripts.accountId, accounts.id))
+      .where(and(...conditions))
+      .orderBy(
+        desc(sql`coalesce((${scripts.performance}->>'score')::numeric, 0)`),
+        desc(scripts.performanceUpdatedAt),
+      )
+      .limit(20);
+
+    const items = rows.map((row) => {
+      const performance = (row.performance as Record<string, unknown>) ?? {};
+      return {
+        id: row.id,
+        title: row.title,
+        hook: row.hook,
+        accountId: row.accountId,
+        accountName: row.accountName,
+        plays: Number(performance.plays ?? 0),
+        likes: Number(performance.likes ?? 0),
+        comments: Number(performance.comments ?? 0),
+        shares: Number(performance.shares ?? 0),
+        score: Number(performance.score ?? 0),
+        syncedAt: row.performanceUpdatedAt?.toISOString() ?? null,
+      };
+    });
+
+    const total = items.length;
+    const avgScore = total > 0 ? Math.round(items.reduce((sum, item) => sum + item.score, 0) / total) : 0;
+
+    return { total, avgScore, items };
+  }
+
+  /** 取同账号表现最好的几篇，作为写作样本（只学结构，不许抄） */
+  private async topSamples(accountId: string, limit = 2): Promise<string> {
+    const rows = await this.db
+      .select({ title: scripts.title, hook: scripts.hook, content: scripts.content, performance: scripts.performance })
+      .from(scripts)
+      .where(and(eq(scripts.accountId, accountId), sql`${scripts.performance} <> '{}'::jsonb`))
+      .orderBy(desc(sql`coalesce((${scripts.performance}->>'score')::numeric, 0)`))
+      .limit(limit);
+
+    if (rows.length === 0) return '';
+
+    const blocks = rows.map((row) => {
+      const body = row.content.replace(/【[^】]+】/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 260);
+      return `- 标题：${row.title}\n  钩子：${row.hook ?? '无'}\n  开头：${body}`;
+    });
+
+    return [
+      '## 同账号历史表现最好的脚本（只学结构和语感，禁止照抄句子、禁止复用案例）',
+      ...blocks,
+    ].join('\n');
+  }
+
   private async generateInBackground(dto: { topicId: string; scriptType?: string; angle?: string; durationSeconds?: number }, draftId: string): Promise<void> {
     try {
     // 1. 查询选题 + 账号信息
@@ -482,7 +645,20 @@ export class ScriptsService implements OnModuleInit {
       );
     }
 
-    // 3. 先出钩子（高温发散），再按钩子写正文（低温收敛）
+    // 3. 取同账号表现最好的脚本做样本（没有就是空字符串）
+    let samplesContext = '';
+    try {
+      samplesContext = await this.topSamples(topic.accountId, 2);
+      if (samplesContext) {
+        this.logger.log(`已注入优质样本：${samplesContext.split('\n').filter((l) => l.startsWith('- 标题')).length} 篇`);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取优质样本失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    // 4. 先出钩子（高温发散），再按钩子写正文（低温收敛）
     const hook = await this.pickOpeningHook({
       topicTitle: topic.title,
       coreHook: topic.coreHook ?? '',
@@ -503,6 +679,7 @@ export class ScriptsService implements OnModuleInit {
       personaContext,
       hook,
       methodContext,
+      samplesContext,
     );
 
     const webSearch = (await this.capabilityService
@@ -620,6 +797,7 @@ export class ScriptsService implements OnModuleInit {
     personaContext?: string | null,
     hook?: string | null,
     methodContext?: string | null,
+    samplesContext?: string | null,
   ): string {
     const typeLabel =
       CONTENT_FORMAT_LABELS[scriptType] ?? '短视频';

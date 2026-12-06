@@ -191,3 +191,9 @@ export class GenerateScriptDto {
   @EmptyToUndefined()
   durationSeconds?: number;
 }
+
+export class SyncPerformanceDto {
+  @IsOptional()
+  @IsUUID()
+  accountId?: string;
+}

@@ -9,14 +9,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { ScriptsService } from './scripts.service';
-import {
-  CreateScriptDto,
-  GenerateScriptDto,
-  GenerateBatchScriptDto,
-  ScriptQueryDto,
-  UpdateScriptDto,
-  AiEditScriptDto,
-} from './scripts.dto';
+import { CreateScriptDto, GenerateScriptDto, GenerateBatchScriptDto, ScriptQueryDto, UpdateScriptDto, AiEditScriptDto, SyncPerformanceDto } from './scripts.dto';
 
 @Controller('api/scripts')
 export class ScriptsController {
@@ -25,6 +18,16 @@ export class ScriptsController {
   @Get()
   async findAll(@Query() query: ScriptQueryDto) {
     return this.scriptsService.findAll(query);
+  }
+
+  @Post('sync-performance')
+  async syncPerformance(@Body() dto: SyncPerformanceDto) {
+    return this.scriptsService.syncPerformance(dto.accountId);
+  }
+
+  @Get('insights')
+  async insights(@Query('accountId') accountId?: string) {
+    return this.scriptsService.insights(accountId);
   }
 
   @Get(':id')
