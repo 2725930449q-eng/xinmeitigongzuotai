@@ -172,3 +172,40 @@ export const bindAccounts = (id: string, accountIds: string[]) =>
     () => axiosForBackend.post(`/api/personas/${id}/bind-accounts`, { accountIds }),
     '绑定账号失败',
   );
+
+export interface PersonaSpeaker {
+  speaker: string;
+  durationMs: number;
+  count: number;
+  preview: string;
+}
+
+export interface PersonaAudioResult {
+  id: string;
+  status: string;
+  provider: 'deepseek' | 'doubao';
+  charCount: number;
+  speakers: PersonaSpeaker[];
+  suggestedSpeaker: string;
+  preview: string;
+}
+
+export async function uploadPersonaAudio(
+  personaId: string,
+  file: File,
+  title?: string,
+): Promise<PersonaAudioResult> {
+  const form = new FormData();
+  form.append('file', file);
+  if (title) form.append('title', title);
+  const res = await axiosForBackend.post(`/api/personas/${personaId}/audio`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 15 * 60 * 1000,
+  });
+  return res.data as PersonaAudioResult;
+}
+
+export async function distillPersonaSource(sourceId: string, mainSpeaker?: string) {
+  const res = await axiosForBackend.post(`/api/personas/sources/${sourceId}/distill`, { mainSpeaker });
+  return res.data as { id: string; status: string };
+}

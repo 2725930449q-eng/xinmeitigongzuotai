@@ -10,7 +10,10 @@ import {
   CapabilityService,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
+import { readFileSync } from 'node:fs';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+
+import { LocalCapabilityService } from '@server/ai/local-capability.service';
 
 import {
   accounts,
@@ -82,6 +85,7 @@ interface AngleResult {
   angles?: { title: string; hook: string; angle: string }[];
 }
 
+
 @Injectable()
 export class PersonasService {
   private readonly logger = new Logger(PersonasService.name);
@@ -90,6 +94,8 @@ export class PersonasService {
     @Inject(DRIZZLE_DATABASE) private readonly db: PostgresJsDatabase,
     @Inject(CapabilityService)
     private readonly capabilityService: CapabilityService,
+    @Inject(LocalCapabilityService)
+    private readonly capability: LocalCapabilityService,
   ) {}
 
   // ==================== 人物 ====================
@@ -287,6 +293,95 @@ export class PersonasService {
     void this.distill(created.id);
 
     return { id: created.id, status: 'pending' };
+  }
+
+
+  /** 上传录音/视频：先转写（豆包时带说话人），再让用户确认主角后蒸馏 */
+  async createSourceFromAudio(
+    personaId: string,
+    file: { path: string; originalname: string; size: number } | undefined,
+    dto: { title?: string; kind?: string },
+  ) {
+    if (!file) throw new BadRequestException('没有收到音频文件');
+    await this.getById(personaId);
+
+    const buffer = readFileSync(file.path);
+    const result = await this.capability.transcribe(buffer, file.originalname);
+
+    const speakers = (result.speakers ?? []).map((item) => {
+      const sample = result.segments.find((segment) => segment.speaker === item.speaker);
+      return {
+        speaker: item.speaker,
+        durationMs: item.durationMs,
+        count: item.count,
+        preview: (sample?.text ?? '').slice(0, 60),
+      };
+    });
+
+    const rawText = result.segments.length
+      ? result.segments.map((item) => `[说话人${item.speaker}] ${item.text}`).join('\n')
+      : result.text;
+
+    if (rawText.trim().length < 20) {
+      throw new BadRequestException('转写结果太短，可能是纯音乐或噪音，建议直接粘贴文案');
+    }
+
+    const title = (dto.title ?? file.originalname.replace(/\.[^.]+$/, '')).trim().slice(0, 200);
+    const defaultSpeaker = speakers[0]?.speaker ? `说话人${speakers[0].speaker}` : '';
+
+    const [created] = await this.db
+      .insert(personaSources)
+      .values({
+        personaId,
+        title,
+        kind: dto.kind ?? 'audio',
+        mainSpeaker: defaultSpeaker,
+        rawText,
+        speakers,
+        audioPath: file.path,
+        status: 'transcribed',
+        progress: `已转写（${result.provider === 'doubao' ? '豆包' : 'DeepSeek'}），待确认主角`,
+      })
+      .returning({ id: personaSources.id });
+
+    this.logger.log(
+      `人物志音频转写：persona=${personaId}，source=${created.id}，${rawText.length} 字，说话人 ${speakers.length}`,
+    );
+
+    return {
+      id: created.id,
+      status: 'transcribed',
+      provider: result.provider,
+      charCount: rawText.length,
+      speakers,
+      suggestedSpeaker: defaultSpeaker,
+      preview: rawText.slice(0, 300),
+    };
+  }
+
+  /** 确认主角后开始蒸馏 */
+  async distillSource(sourceId: string, mainSpeaker?: string) {
+    const rows = await this.db
+      .select()
+      .from(personaSources)
+      .where(eq(personaSources.id, sourceId))
+      .limit(1);
+    if (rows.length === 0) throw new NotFoundException('素材不存在');
+
+    if (mainSpeaker !== undefined) {
+      await this.db
+        .update(personaSources)
+        .set({ mainSpeaker: mainSpeaker.trim().slice(0, 50), updatedAt: new Date() })
+        .where(eq(personaSources.id, sourceId));
+    }
+
+    await this.db
+      .update(personaSources)
+      .set({ status: 'pending', progress: '排队中', error: null, updatedAt: new Date() })
+      .where(eq(personaSources.id, sourceId));
+
+    void this.distill(sourceId);
+    return { id: sourceId, status: 'pending' };
   }
 
   async getSource(id: string) {

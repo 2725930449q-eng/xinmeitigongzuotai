@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
+import AsrSettingsCard from './AsrSettingsCard';
 
 type Status = { baseUrl: string; model: string; hasApiKey: boolean; keyHint: string };
 type Result = { ok: boolean; message: string; elapsedMs?: number };
@@ -72,7 +73,8 @@ export default function AiSettingsPage() {
         {result && <div role="status" aria-live="polite" className={`rounded-lg border p-4 text-sm ${result.ok ? 'border-emerald-500/40 text-emerald-300' : 'border-red-500/40 text-red-300'}`}>{result.message}{result.elapsedMs !== undefined && <span>（耗时 {(result.elapsedMs / 1000).toFixed(1)} 秒）</span>}</div>}
       </form>
     </CardContent></Card>
-    <div className="text-sm text-muted-foreground space-y-2"><p>测试会向你填写的服务商发送一条简短消息，可能产生少量费用；测试成功不代表所有业务生成流程都已验收。</p>
+    <AsrSettingsCard />
+<div className="text-sm text-muted-foreground space-y-2"><p>测试会向你填写的服务商发送一条简短消息，可能产生少量费用；测试成功不代表所有业务生成流程都已验收。</p>
       <p>当前页面只配置文字能力。图片识别需要另接支持图片输入的模型；联网搜索已接入本机搜索适配器（用于方案、内容规划、选题和脚本的外部趋势补充）。搜索摘要会标注为需核验参考，不会被当作已确认事实。客户资料只有在触发相应 AI 功能时，才会随请求发送给所配置服务商。</p></div>
   </div>;
 }

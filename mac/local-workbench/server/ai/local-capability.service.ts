@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { AiSettingsService } from './ai-settings.service';
+import { AsrSettingsService, type AsrSettings } from './asr-settings.service';
 import { structuredSystemPrompt, validateStructuredOutput } from './local-ai-contracts';
 
 interface ChatMessage {
@@ -33,7 +35,10 @@ const PLUGIN_TO_ACTION: Record<string, string> = {
 @Injectable()
 export class LocalCapabilityService {
   private readonly logger = new Logger(LocalCapabilityService.name);
-  constructor(private readonly settings: AiSettingsService) {}
+  constructor(
+    private readonly settings: AiSettingsService,
+    private readonly asrSettings: AsrSettingsService,
+  ) {}
 
   load(pluginId: string) {
     const defaultAction = PLUGIN_TO_ACTION[pluginId] ?? 'textGenerate';
@@ -121,6 +126,148 @@ export class LocalCapabilityService {
       return (payload.text ?? '').trim();
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+
+  /**
+   * 统一的转写入口：按设置选择 DeepSeek（切片）或豆包（TOS + 录音文件识别）。
+   * 返回带说话人的分段，豆包才有 speaker；DeepSeek 返回空数组。
+   */
+  async transcribe(
+    buffer: Buffer,
+    filename = 'audio.wav',
+  ): Promise<{
+    text: string;
+    segments: { speaker: string; startMs: number; endMs: number; text: string }[];
+    speakers: { speaker: string; durationMs: number; count: number }[];
+    provider: 'deepseek' | 'doubao';
+  }> {
+    const config = this.asrSettings.current();
+    if (config.provider === 'doubao' && this.asrSettings.isDoubaoReady(config)) {
+      const result = await this.transcribeWithDoubao(buffer, config);
+      return { ...result, provider: 'doubao' };
+    }
+    const text = await this.transcribeAudio(buffer, filename);
+    return { text, segments: [], speakers: [], provider: 'deepseek' };
+  }
+
+  /** 豆包录音文件识别 2.0：上传 TOS → 提交 → 轮询 → 删对象 */
+  async transcribeWithDoubao(
+    buffer: Buffer,
+    config: AsrSettings,
+  ): Promise<{
+    text: string;
+    segments: { speaker: string; startMs: number; endMs: number; text: string }[];
+    speakers: { speaker: string; durationMs: number; count: number }[];
+  }> {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { TosClient } = require('@volcengine/tos-sdk') as {
+      TosClient: new (options: Record<string, unknown>) => {
+        putObject: (args: Record<string, unknown>) => Promise<{ statusCode: number }>;
+        getPreSignedUrl: (args: Record<string, unknown>) => string;
+        deleteObject: (args: Record<string, unknown>) => Promise<unknown>;
+      };
+    };
+
+    const tos = new TosClient({
+      accessKeyId: config.tos.accessKeyId,
+      accessKeySecret: config.tos.accessKeySecret,
+      endpoint: config.tos.endpoint,
+      region: config.tos.region,
+      secure: true,
+    });
+
+    const key = `asr/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.wav`;
+    const requestId = randomUUID();
+
+    await tos.putObject({ bucket: config.tos.bucket, key, body: buffer });
+    const url = tos.getPreSignedUrl({ bucket: config.tos.bucket, key, expires: 3600 });
+
+    const headers = {
+      'X-Api-Key': config.doubao.apiKey,
+      'X-Api-Resource-Id': config.doubao.resourceId || 'volc.seedasr.auc',
+      'X-Api-Request-Id': requestId,
+      'X-Api-Sequence': '-1',
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      const submit = await fetch('https://openspeech.bytedance.com/api/v3/auc/bigmodel/submit', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          user: { uid: 'liangce-workbench' },
+          audio: { url, format: 'wav' },
+          request: { model_name: 'bigmodel', enable_speaker_info: true, show_utterances: true },
+        }),
+      });
+      const submitCode = submit.headers.get('x-api-status-code');
+      if (submitCode !== '20000000') {
+        throw new Error(
+          `豆包提交失败（${submitCode ?? submit.status}）：${submit.headers.get('x-api-message') ?? ''}`,
+        );
+      }
+
+      const deadline = Date.now() + 10 * 60 * 1000;
+      let payload: {
+        result?: {
+          text?: string;
+          utterances?: { text?: string; start_time?: number; end_time?: number; additions?: { speaker?: string } }[];
+        };
+      } | null = null;
+
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const query = await fetch('https://openspeech.bytedance.com/api/v3/auc/bigmodel/query', {
+          method: 'POST',
+          headers: { ...headers },
+          body: '{}',
+        });
+        const code = query.headers.get('x-api-status-code');
+        if (code === '20000000') {
+          payload = (await query.json()) as typeof payload;
+          break;
+        }
+        if (code && !['20000001', '20000002'].includes(code)) {
+          throw new Error(`豆包识别失败（${code}）：${query.headers.get('x-api-message') ?? ''}`);
+        }
+      }
+
+      if (!payload) throw new Error('豆包识别超时（超过 10 分钟）');
+
+      const utterances = payload.result?.utterances ?? [];
+      const segments = utterances
+        .filter((item) => (item.text ?? '').trim())
+        .map((item) => ({
+          speaker: item.additions?.speaker ?? '1',
+          startMs: item.start_time ?? 0,
+          endMs: item.end_time ?? 0,
+          text: (item.text ?? '').trim(),
+        }));
+
+      const grouped = new Map<string, { durationMs: number; count: number }>();
+      for (const segment of segments) {
+        const row = grouped.get(segment.speaker) ?? { durationMs: 0, count: 0 };
+        row.durationMs += Math.max(0, segment.endMs - segment.startMs);
+        row.count += 1;
+        grouped.set(segment.speaker, row);
+      }
+      const speakers = [...grouped.entries()]
+        .map(([speaker, value]) => ({ speaker, ...value }))
+        .sort((a, b) => b.durationMs - a.durationMs);
+
+      return {
+        text: (payload.result?.text ?? segments.map((item) => item.text).join('')).trim(),
+        segments,
+        speakers,
+      };
+    } finally {
+      try {
+        await tos.deleteObject({ bucket: config.tos.bucket, key });
+      } catch {
+        // 临时对象删除失败不影响转写结果
+      }
     }
   }
 

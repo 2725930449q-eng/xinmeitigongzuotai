@@ -801,6 +801,9 @@ export const personaSources = pgTable("persona_sources", {
   mainSpeaker: varchar("main_speaker", { length: 50 }).notNull().default(''),
   occurredAt: customTimestamptz("occurred_at", { precision: 3 }),
   rawText: text("raw_text").notNull(),
+  /** @type {{ speaker: string; durationMs: number; count: number; preview: string }[]} */
+  speakers: jsonb("speakers").notNull().default('[]'),
+  audioPath: text("audio_path"),
   status: varchar("status", { length: 20 }).notNull().default('pending'),
   progress: varchar("progress", { length: 200 }).notNull().default(''),
   error: text("error"),

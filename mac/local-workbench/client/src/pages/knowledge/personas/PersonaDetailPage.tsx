@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
 import {
   ArrowLeft,
   Copy,
@@ -32,6 +33,8 @@ import { Textarea } from '@client/src/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@client/src/components/ui/tabs';
 import {
   bindAccounts,
+  distillPersonaSource,
+  uploadPersonaAudio,
   createSource,
   generateAngles,
   getPersona,
@@ -68,6 +71,17 @@ const PersonaDetailPage = () => {
   const [mainSpeaker, setMainSpeaker] = useState('发言人1');
   const [rawText, setRawText] = useState('');
   const [pendingSourceId, setPendingSourceId] = useState<string | null>(null);
+  const [importMode, setImportMode] = useState<'text' | 'audio'>('text');
+  const [audioFile, setAudioFile] = useState<File | null>(null);
+  const [audioResult, setAudioResult] = useState<{
+    id: string;
+    speakers: { speaker: string; durationMs: number; count: number; preview: string }[];
+    suggestedSpeaker: string;
+    preview: string;
+    provider: string;
+  } | null>(null);
+  const [chosenSpeaker, setChosenSpeaker] = useState('');
+  const audioInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
 
@@ -142,6 +156,31 @@ const PersonaDetailPage = () => {
       setTab('sources');
     },
     onError: (error) => toast.error(extractErrorMessage(error, '导入素材失败')),
+  });
+
+  const audioMutation = useMutation({
+    mutationFn: () => uploadPersonaAudio(id, audioFile!, sourceTitle.trim() || undefined),
+    onSuccess: (result) => {
+      setAudioResult(result);
+      setChosenSpeaker(result.suggestedSpeaker);
+      toast.success(`转写完成（${result.provider === 'doubao' ? '豆包' : 'DeepSeek'}），确认主角后开始蒸馏`);
+      queryClient.invalidateQueries({ queryKey: ['persona-sources', id] });
+    },
+    onError: (error) => toast.error(extractErrorMessage(error, '转写失败')),
+  });
+
+  const distillMutation = useMutation({
+    mutationFn: () => distillPersonaSource(audioResult!.id, chosenSpeaker),
+    onSuccess: () => {
+      toast.success('已提交蒸馏');
+      setPendingSourceId(audioResult!.id);
+      setImportOpen(false);
+      setAudioFile(null);
+      setAudioResult(null);
+      queryClient.invalidateQueries({ queryKey: ['persona-sources', id] });
+      setTab('sources');
+    },
+    onError: (error) => toast.error(extractErrorMessage(error, '提交蒸馏失败')),
   });
 
   const rebuildMutation = useMutation({
@@ -559,6 +598,22 @@ const PersonaDetailPage = () => {
           <DialogHeader>
             <DialogTitle>导入素材</DialogTitle>
           </DialogHeader>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setImportMode('text')}
+              className={`flex-1 rounded-[10px] border px-3 py-2 text-[13px] ${importMode === 'text' ? 'border-[#e2dcff] bg-[#f7f4ff] text-[#5b3df5]' : 'border-[#f0f0f4] bg-white text-[#5f5f6d]'}`}
+            >
+              粘贴转写文本
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportMode('audio')}
+              className={`flex-1 rounded-[10px] border px-3 py-2 text-[13px] ${importMode === 'audio' ? 'border-[#e2dcff] bg-[#f7f4ff] text-[#5b3df5]' : 'border-[#f0f0f4] bg-white text-[#5f5f6d]'}`}
+            >
+              上传录音 / 视频
+            </button>
+          </div>
           <div className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
@@ -583,6 +638,7 @@ const PersonaDetailPage = () => {
                 </div>
               </div>
             </div>
+            {importMode === 'text' ? (
             <div className="space-y-2">
               <Label htmlFor="source-text">转写文本</Label>
               <Textarea
@@ -596,22 +652,84 @@ const PersonaDetailPage = () => {
                 当前 {rawText.length} 字。几小时的会议也能贴，后台会自动切块蒸馏。
               </div>
             </div>
+            ) : (
+              <div className="space-y-3">
+                <input
+                  ref={audioInputRef}
+                  type="file"
+                  accept="audio/*,video/*"
+                  onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)}
+                  className="block w-full cursor-pointer rounded-[10px] border border-dashed border-[#e2dcff] bg-[#fbfaff] px-4 py-6 text-[12.5px] text-[#6f6f7d] file:mr-3 file:rounded-[8px] file:border-0 file:bg-[#5b3df5] file:px-3 file:py-1.5 file:text-[12px] file:text-white"
+                />
+                <div className="text-[11.5px] text-[#9a9aa6]">
+                  支持 mp3 / wav / m4a / mp4 等，单文件 ≤500MB。后台会自动转写并区分说话人。
+                </div>
+                {audioMutation.isPending ? (
+                  <div className="flex items-center gap-2 text-[12.5px] text-[#8b8b98]">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    正在转写，长录音需要几分钟…
+                  </div>
+                ) : null}
+                {audioResult ? (
+                  <div className="space-y-3">
+                    <div className="rounded-[10px] bg-[#fbfbfd] px-3 py-2 text-[12px] text-[#8b8b98]">
+                      识别到 {audioResult.speakers.length} 位说话人，请确认哪一位是主角：
+                    </div>
+                    <div className="space-y-2">
+                      {audioResult.speakers.map((speaker) => {
+                        const value = `说话人${speaker.speaker}`;
+                        const active = chosenSpeaker === value;
+                        return (
+                          <button
+                            key={speaker.speaker}
+                            type="button"
+                            onClick={() => setChosenSpeaker(value)}
+                            className={`w-full rounded-[10px] border px-3 py-2 text-left ${active ? 'border-[#e2dcff] bg-[#f7f4ff]' : 'border-[#f0f0f4] bg-white'}`}
+                          >
+                            <div className="flex items-center justify-between text-[12.5px]">
+                              <span className="font-medium text-[#17171c]">{value}</span>
+                              <span className="text-[11px] text-[#9a9aa6]">
+                                {Math.round(speaker.durationMs / 1000)} 秒 · {speaker.count} 句
+                              </span>
+                            </div>
+                            <div className="mt-1 line-clamp-1 text-[11.5px] text-[#8b8b98]">{speaker.preview}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="max-h-[140px] overflow-y-auto rounded-[10px] bg-[#fbfbfd] px-3 py-2 text-[11.5px] leading-relaxed text-[#5f5f6d]">
+                      {audioResult.preview}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="secondary" size="sm" onClick={() => setImportOpen(false)}>
               取消
             </Button>
-            <Button
-              size="sm"
-              disabled={
-                importMutation.isPending ||
-                !sourceTitle.trim() ||
-                rawText.trim().length < 20
-              }
-              onClick={() => importMutation.mutate()}
-            >
-              {importMutation.isPending ? '提交中…' : '开始蒸馏'}
-            </Button>
+            {importMode === 'text' ? (
+              <Button
+                size="sm"
+                disabled={importMutation.isPending || !sourceTitle.trim() || rawText.trim().length < 20}
+                onClick={() => importMutation.mutate()}
+              >
+                {importMutation.isPending ? '提交中…' : '开始蒸馏'}
+              </Button>
+            ) : audioResult ? (
+              <Button size="sm" disabled={!chosenSpeaker || distillMutation.isPending} onClick={() => distillMutation.mutate()}>
+                {distillMutation.isPending ? '提交中…' : '确认主角并开始蒸馏'}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                disabled={!audioFile || audioMutation.isPending}
+                onClick={() => audioMutation.mutate()}
+              >
+                {audioMutation.isPending ? '转写中…' : '上传并转写'}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

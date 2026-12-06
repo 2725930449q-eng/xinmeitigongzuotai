@@ -164,8 +164,16 @@ export class ViralService {
           this.logger.warn(`音频片段 ${segments[i]} 超过 8MB，跳过`);
           continue;
         }
-        const text = await this.capability.transcribeAudio(buffer, segments[i]);
-        if (text) parts.push(text);
+        const result = await this.capability.transcribe(buffer, segments[i]);
+        if (result.segments.length > 0) {
+          parts.push(
+            result.segments
+              .map((item) => `[说话人${item.speaker}] ${item.text}`)
+              .join('\n'),
+          );
+        } else if (result.text) {
+          parts.push(result.text);
+        }
       }
 
       const transcript = parts.join('\n').trim();

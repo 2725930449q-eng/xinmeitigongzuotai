@@ -1,4 +1,6 @@
 import {
+  UploadedFile,
+  UseInterceptors,
   Body,
   Controller,
   Delete,
@@ -9,6 +11,11 @@ import {
   Query,
 } from '@nestjs/common';
 
+import { FileInterceptor } from '@nestjs/platform-express';
+import { diskStorage } from 'multer';
+import { extname, join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { PersonasService } from './personas.service';
 import {
   BindPersonaAccountsDto,
@@ -33,6 +40,39 @@ export class PersonasController {
   }
 
   /** 素材状态（放在 :id 之前，避免被当作人物 id） */
+
+  @Post(':id/audio')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      storage: diskStorage({
+        destination: (_req, _file, callback) => {
+          const base = process.env.LOCAL_STORAGE_DIR || join(process.cwd(), 'data', 'uploads');
+          const dir = join(base, 'persona-audio');
+          try {
+            mkdirSync(dir, { recursive: true });
+            callback(null, dir);
+          } catch (error) {
+            callback(error as Error, dir);
+          }
+        },
+        filename: (_req, file, callback) => callback(null, `${randomUUID()}${extname(file.originalname).toLowerCase()}`),
+      }),
+      limits: { fileSize: 500 * 1024 * 1024 },
+    }),
+  )
+  async uploadAudio(
+    @Param('id') id: string,
+    @UploadedFile() file: { path: string; originalname: string; size: number },
+    @Body() body: { title?: string; kind?: string },
+  ) {
+    return this.personas.createSourceFromAudio(id, file, body ?? {});
+  }
+
+  @Post('sources/:sourceId/distill')
+  async distillSource(@Param('sourceId') sourceId: string, @Body() body: { mainSpeaker?: string }) {
+    return this.personas.distillSource(sourceId, body?.mainSpeaker);
+  }
+
   @Get('sources/:sourceId')
   async getSource(@Param('sourceId') sourceId: string) {
     return this.personas.getSource(sourceId);
