@@ -980,6 +980,31 @@ export const radarItems = pgTable("radar_items", {
   }).onDelete("set null"),
 ]);
 
+// ===== 内容方法论：系统 / 客户 / 账号 三层 =====
+
+export const writingMethods = pgTable("writing_methods", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  scope: varchar("scope", { length: 20 }).notNull().default('system'),
+  clientId: uuid("client_id"),
+  accountId: uuid("account_id"),
+  name: varchar("name", { length: 100 }).notNull().default(''),
+  config: jsonb("config").notNull().default('{}'),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  foreignKey({
+    columns: [table.clientId],
+    foreignColumns: [clients.id],
+    name: "writing_methods_client_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "writing_methods_account_id_fkey",
+  }).onDelete("cascade"),
+]);
+
 export const feishuConfig = pgTable("feishu_config", {
   id: uuid("id").primaryKey().defaultRandom(),
   appId: varchar("app_id", { length: 100 }).notNull(),
@@ -1020,6 +1045,7 @@ export const personaQuotesTable = personaQuotes;
 export const clientDocumentsTable = clientDocuments;
 export const clientsTable = clients;
 export const radarKeywordsTable = radarKeywords;
+export const writingMethodsTable = writingMethods;
 export const radarItemsTable = radarItems;
 export const contentPlansTable = contentPlans;
 export const editingTasksTable = editingTasks;

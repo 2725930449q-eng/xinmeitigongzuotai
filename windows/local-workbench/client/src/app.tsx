@@ -32,6 +32,7 @@ import DataApiSettingsPage from './pages/settings/data-api';
 import PersonasPage from './pages/knowledge/personas';
 import PersonaDetailPage from './pages/knowledge/personas/PersonaDetailPage';
 import RadarPage from './pages/topics/radar';
+import MethodologyPage from './pages/knowledge/methodology';
 
 const RoutesComponent = () => {
   return (
@@ -64,6 +65,7 @@ const RoutesComponent = () => {
         <Route path="accounts/:id" element={<AccountDetailPage />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="clients/:id" element={<ClientDetailPage />} />
+        <Route path="knowledge/methodology" element={<MethodologyPage />} />
         <Route path="knowledge/personas" element={<PersonasPage />} />
         <Route path="knowledge/personas/:id" element={<PersonaDetailPage />} />
         <Route path="settings/ai" element={<AiSettingsPage />} />

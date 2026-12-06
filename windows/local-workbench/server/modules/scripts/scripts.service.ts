@@ -16,6 +16,7 @@ import { scripts, topics, accounts, clients, contentPlans, plans, planningDocume
 import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.interface';
 import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
 import { PersonasService } from '../personas/personas.service';
+import { WritingMethodsService } from '../writing-methods/writing-methods.service';
 import { buildHookTypeList, buildWritingRules, checkBanned, BANNED_PHRASES } from './writing-rules';
 import type { CreateScriptDto, UpdateScriptDto, ScriptQueryDto } from './scripts.dto';
 import type { NewMediaOperationAssistantOneOutput } from '@shared/plugin-types';
@@ -37,6 +38,8 @@ export class ScriptsService implements OnModuleInit {
     private readonly capabilityService: CapabilityService,
     @Inject(PersonasService)
     private readonly personasService: PersonasService,
+    @Inject(WritingMethodsService)
+    private readonly writingMethods: WritingMethodsService,
   ) {}
 
   /** 后台创作并发上限：避免一次批量生成把本机 CPU/网络打满 */
@@ -464,6 +467,16 @@ export class ScriptsService implements OnModuleInit {
       );
     }
 
+    // 方法论：按「账号 > 客户 > 系统」解析，取最具体的一层
+    let methodContext = '';
+    try {
+      methodContext = await this.writingMethods.resolveText(topic.accountId);
+    } catch (error) {
+      this.logger.warn(
+        `读取方法论失败，按默认规则生成：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
     // 3. 先出钩子（高温发散），再按钩子写正文（低温收敛）
     const hook = await this.pickOpeningHook({
       topicTitle: topic.title,
@@ -484,6 +497,7 @@ export class ScriptsService implements OnModuleInit {
       planning,
       personaContext,
       hook,
+      methodContext,
     );
 
     const webSearch = (await this.capabilityService
@@ -591,6 +605,7 @@ export class ScriptsService implements OnModuleInit {
     } | null,
     personaContext?: string | null,
     hook?: string | null,
+    methodContext?: string | null,
   ): string {
     const typeLabel =
       CONTENT_FORMAT_LABELS[scriptType] ?? '短视频';

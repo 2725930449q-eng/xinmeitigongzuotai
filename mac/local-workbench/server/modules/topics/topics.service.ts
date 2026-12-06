@@ -32,6 +32,8 @@ type TopicGeneratorOutput = {
   }>;
 };
 
+import { WritingMethodsService } from '../writing-methods/writing-methods.service';
+
 @Injectable()
 export class TopicsService {
   private readonly logger = new Logger(TopicsService.name);
@@ -40,7 +42,9 @@ export class TopicsService {
     @Inject(DRIZZLE_DATABASE) private readonly db: PostgresJsDatabase,
     @Inject(CapabilityService)
     private readonly capabilityService: CapabilityService,
-  ) {}
+      @Inject(WritingMethodsService)
+    private readonly writingMethods: WritingMethodsService,
+) {}
 
   async list(query: TopicQueryDto): Promise<TopicListResponse> {
     // 历史数据兼容：已有脚本的选题自动标记为 scripted，避免继续出现在选题库或创作候选中。
@@ -358,7 +362,18 @@ export class TopicsService {
     const webSearch = (await this.capabilityService
       .load('new_media_web_search_assistant_1')
       .call('searchSummary', { query: searchQuery })) as string;
-    const operationPlanWithSearch = `${operationPlan}${directionBrief}${libraryBrief}\n\n【联网参考（需核验）】\n${webSearch}`;
+    let methodContext = '';
+    try {
+      methodContext = await this.writingMethods.resolveText(accountId, account?.clientId ?? undefined);
+    } catch (error) {
+      this.logger.warn(
+        `读取方法论失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    const operationPlanWithSearch = `${operationPlan}${directionBrief}${libraryBrief}${
+      methodContext ? `\n\n${methodContext}` : ''
+    }\n\n【联网参考（需核验）】\n${webSearch}`;
 
     // 3. 调用 AI 插件生成选题
     this.logger.log(

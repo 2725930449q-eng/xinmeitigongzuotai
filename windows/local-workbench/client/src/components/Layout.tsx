@@ -20,6 +20,7 @@ import {
   Bell,
   Plus,
   UserRound,
+  BookOpen,
 } from 'lucide-react';
 import VersionBadge from './VersionBadge';
 
@@ -104,6 +105,7 @@ const navGroups: NavGroup[] = [
     label: '知识库',
     items: [
       { path: '/knowledge/personas', label: '人物志', icon: UserRound },
+      { path: '/knowledge/methodology', label: '内容方法论', icon: BookOpen },
     ],
   },
   {
