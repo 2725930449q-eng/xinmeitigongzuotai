@@ -350,12 +350,19 @@ export class ViralService {
     if (rows.length === 0) throw new NotFoundException('这条作品还没有拆解结果');
     const breakdown = rows[0];
 
-    const structures = ((breakdown.structure as { role?: string; content?: string }[]) ?? [])
-      .filter((item) => (item.role ?? '').trim() && (item.content ?? '').trim())
-      .slice(0, 6)
-      .map((item) => ({ name: `拆解·${String(item.role).slice(0, 30)}`, steps: String(item.content) }));
+    // 只沉淀"经验/原理"，不把单条爆款的结构写成可套模板——
+    // 硬套结构会限制表达，真正该学的是它为什么有效。
+    const structureBrief = ((breakdown.structure as { role?: string; ratio?: string }[]) ?? [])
+      .filter((item) => (item.role ?? '').trim())
+      .slice(0, 8)
+      .map((item) => `${item.role}${item.ratio ? ` ${item.ratio}` : ''}`)
+      .join(' → ');
 
-    const notes = [breakdown.hookWhy, breakdown.whyViral ? `为什么爆：${breakdown.whyViral}` : '']
+    const notes = [
+      breakdown.hookWhy ? `钩子经验：${breakdown.hookWhy}` : '',
+      breakdown.whyViral ? `爆款原理：${breakdown.whyViral}` : '',
+      structureBrief ? `它的推进方式（仅供参考，不要照搬）：${structureBrief}` : '',
+    ]
       .filter(Boolean)
       .join(' ');
 
@@ -364,7 +371,6 @@ export class ViralService {
       clientId: dto.clientId,
       accountId: dto.accountId,
       hookType: breakdown.hookType,
-      structures,
       notes,
     });
 

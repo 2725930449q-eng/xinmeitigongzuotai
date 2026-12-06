@@ -539,7 +539,7 @@ export class ScriptsService implements OnModuleInit {
     });
 
     return [
-      '## 同账号历史表现最好的脚本（只学结构和语感，禁止照抄句子、禁止复用案例）',
+      '## 同账号历史表现最好的脚本（只学语感和表达方式；不要套用它的结构，不要复用它的案例和句子）',
       ...blocks,
     ].join('\n');
   }

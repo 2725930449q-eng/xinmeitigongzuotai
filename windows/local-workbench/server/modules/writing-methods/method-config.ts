@@ -90,7 +90,7 @@ export function normalizeMethodConfig(input: unknown): WritingMethodConfig {
 
 /** 拼成提示词片段（紧凑，避免撑爆上下文） */
 export function formatMethodForPrompt(config: WritingMethodConfig): string {
-  const lines: string[] = ['## 内容方法论（本账号适用）'];
+  const lines: string[] = ['## 内容方法论（参考经验，不是模板；按本条选题需要取舍，不要硬套）'];
 
   if (config.pillars.length > 0) {
     lines.push(
@@ -103,7 +103,7 @@ export function formatMethodForPrompt(config: WritingMethodConfig): string {
   if (config.angles.length > 0) lines.push(`可选角度：${config.angles.join('、')}`);
   if (config.hooks.length > 0) lines.push(`钩子方向：${config.hooks.join('、')}`);
   if (config.structures.length > 0) {
-    lines.push('结构模板：');
+    lines.push('结构参考（可选，不要为了套结构而分段）：');
     config.structures.forEach((item, index) => {
       lines.push(`  ${index + 1}. ${item.name}：${item.steps}`);
     });
