@@ -28,6 +28,30 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
     task: '根据publish_data分析运营效果，输出总结、洞察和建议。洞察与建议各3到5条，但数据不足时宁可少写。区分观察与推测，不将相关性说成因果，不编造平台数据。只有汇总数据时不能判断某条视频或具体题材好坏，应说明分析限制。',
     shape: { summary: 'string', insights: ['string'], suggestions: ['string'] },
   },
+  persona_episode_extractor_1: {
+    task: '你是人物志蒸馏助手。输入是带说话人标签的会议或谈话转写，以及主人物标签。只抽取主人物的发言，其他人的话只作为上下文，不要把别人的观点或动作记到主人物名下。action 必须是主人物明确说出的做法或做出的决定；如果主人物在这段里只是提问、附和、闲聊或没有明确表态，就不要生成事件。evidence 必须逐字摘自主人物的原话，并保留说话人标签开头。严格依据原文，不推测动机、不编造事实；原文没提到的结果填空字符串。每条事件包含：场景（一句话）、当时的问题、主人物的处理动作、判断依据（他的原话或明确理由）、结果、可提炼的一句话、原文引用（照抄一段他的原话）。可公开度只用 public、abstract、internal：public 可直接对外讲；abstract 涉及具体客户名或金额、需要抽象后才能讲；internal 仅内部沉淀。闲聊、寒暄、无关内容不要抽取。',
+    shape: {
+      episodes: [{
+        scene: 'string', problem: 'string', action: 'string', basis: 'string',
+        result: 'string', lesson: 'string', visibility: 'string', evidence: 'string', tags: ['string'],
+      }],
+      quotes: [{ quote: 'string', context: 'string', tags: ['string'] }],
+    },
+  },
+  persona_card_builder_1: {
+    task: '根据事件库与原话库归纳这个人的判断标准、处事模式和表达风格。只能归纳输入中有证据支持的模式，不得编造或美化。values 最多 6 条，每条是一个判断标准加一条不超过 30 字的证据；patterns 最多 5 条，每条包含模式名、适用情境、他的做法、判断依据、证据，字段都要短；style 描述句子长短、常用词、口头禅，以及"不适合模仿的部分"（例如内部会议的碎片化口语）。证据必须是输入中出现过的原话或事件。',
+    shape: {
+      positioning: 'string',
+      summary: 'string',
+      values: [{ point: 'string', evidence: 'string' }],
+      patterns: [{ name: 'string', situation: 'string', action: 'string', basis: 'string', evidence: 'string' }],
+      style: { sentence: 'string', words: ['string'], catchphrases: ['string'], taboo: ['string'] },
+    },
+  },
+  persona_topic_angles_1: {
+    task: '根据一条人物事件，生成 5 个适合做短视频的选题角度。必须从这个事件本身长出来，不要泛泛讲道理；角度之间要有明显差异。每个角度给出标题（不超过 22 字）、开场钩子（一句口语，能直接念）、切入角度（一句话说明怎么讲）。不得编造事件中没有的事实、数字或结果。',
+    shape: { angles: [{ title: 'string', hook: 'string', angle: 'string' }] },
+  },
 };
 
 export function structuredSystemPrompt(pluginId: string): string {

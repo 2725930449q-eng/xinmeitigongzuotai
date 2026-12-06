@@ -29,6 +29,8 @@ import ClientDetailPage from './pages/clients/ClientDetailPage';
 import FeishuSettingsPage from './pages/settings/feishu';
 import AiSettingsPage from './pages/settings/ai';
 import DataApiSettingsPage from './pages/settings/data-api';
+import PersonasPage from './pages/knowledge/personas';
+import PersonaDetailPage from './pages/knowledge/personas/PersonaDetailPage';
 
 const RoutesComponent = () => {
   return (
@@ -60,6 +62,8 @@ const RoutesComponent = () => {
         <Route path="accounts/:id" element={<AccountDetailPage />} />
         <Route path="clients" element={<ClientsPage />} />
         <Route path="clients/:id" element={<ClientDetailPage />} />
+        <Route path="knowledge/personas" element={<PersonasPage />} />
+        <Route path="knowledge/personas/:id" element={<PersonaDetailPage />} />
         <Route path="settings/ai" element={<AiSettingsPage />} />
         <Route path="settings/feishu" element={<FeishuSettingsPage />} />
         <Route path="settings/data-api" element={<DataApiSettingsPage />} />

@@ -13,6 +13,7 @@ import { PlansModule } from './modules/plans/plans.module';
 import { ContentPlansModule } from './modules/content-plans/content-plans.module';
 import { PlanningDocsModule } from './modules/planning-docs/planning-docs.module';
 import { TopicsModule } from './modules/topics/topics.module';
+import { PersonasModule } from './modules/personas/personas.module';
 import { ScriptsModule } from './modules/scripts/scripts.module';
 import { MaterialsModule } from './modules/materials/materials.module';
 import { EditingTasksModule } from './modules/editing-tasks/editing-tasks.module';
@@ -37,6 +38,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     ContentPlansModule,
     PlanningDocsModule,
     TopicsModule,
+    PersonasModule,
     ScriptsModule,
     MaterialsModule,
     EditingTasksModule,

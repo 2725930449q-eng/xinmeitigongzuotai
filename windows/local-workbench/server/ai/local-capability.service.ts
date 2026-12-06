@@ -283,10 +283,33 @@ export class LocalCapabilityService {
       .trim()
       .replace(/^```(?:json)?\s*/i, '')
       .replace(/\s*```$/, '');
-    try {
-      return JSON.parse(cleaned);
-    } catch {
-      throw new Error('AI 返回的结构化内容不是合法 JSON，本次结构化结果未采用，请重试。');
+
+    const attempt = (text: string): unknown | null => {
+      try {
+        return JSON.parse(text);
+      } catch {
+        return null;
+      }
+    };
+
+    const direct = attempt(cleaned);
+    if (direct !== null) return direct;
+
+    // 模型有时会在 JSON 前后加说明文字：截取第一个 { 到最后一个 } 再试
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      const slice = cleaned.slice(start, end + 1);
+      const sliced = attempt(slice);
+      if (sliced !== null) return sliced;
+
+      // 去掉对象/数组末尾多余的逗号再试一次
+      const repaired = slice.replace(/,\s*([}\]])/g, '$1');
+      const fixed = attempt(repaired);
+      if (fixed !== null) return fixed;
     }
+
+    this.logger.error(`结构化解析失败，原始返回前 600 字：${content.slice(0, 600)}`);
+    throw new Error('AI 返回的结构化内容不是合法 JSON，本次结构化结果未采用，请重试。');
   }
 }

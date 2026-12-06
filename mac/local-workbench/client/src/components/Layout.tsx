@@ -19,6 +19,7 @@ import {
   KeyRound,
   Bell,
   Plus,
+  UserRound,
 } from 'lucide-react';
 import VersionBadge from './VersionBadge';
 
@@ -96,6 +97,12 @@ const navGroups: NavGroup[] = [
     items: [
       { path: '/accounts', label: '账号档案', icon: Users },
       { path: '/clients', label: '客户信息', icon: Building2 },
+    ],
+  },
+  {
+    label: '知识库',
+    items: [
+      { path: '/knowledge/personas', label: '人物志', icon: UserRound },
     ],
   },
   {

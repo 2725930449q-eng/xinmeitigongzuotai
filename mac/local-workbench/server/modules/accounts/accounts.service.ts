@@ -44,7 +44,10 @@ export class AccountsService {
   }
 
   private toAccount(
-    row: typeof accounts.$inferSelect & { clientName?: string | null },
+    row: Omit<typeof accounts.$inferSelect, 'personaId'> & {
+      personaId?: string | null;
+      clientName?: string | null;
+    },
   ): Account {
     const kbSummary = row.kbSummary as unknown as AccountKbSummary | null | undefined;
     return {

@@ -766,6 +766,104 @@ export const clients = pgTable("clients", {
   updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
 });
 
+// ===== 人物志（Persona）：录音/转写蒸馏出的人格卡、事件与原话 =====
+
+export const personas = pgTable("personas", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  clientId: uuid("client_id"),
+  name: varchar("name", { length: 100 }).notNull(),
+  role: varchar("role", { length: 100 }).notNull().default(''),
+  positioning: text("positioning").notNull().default(''),
+  summary: text("summary").notNull().default(''),
+  /** @type {{ point: string; evidence: string }[]} */
+  valuesJson: jsonb("values_json").notNull().default('[]'),
+  /** @type {{ name: string; situation: string; action: string; basis: string; evidence: string }[]} */
+  patternsJson: jsonb("patterns_json").notNull().default('[]'),
+  /** @type {{ sentence: string; words: string[]; catchphrases: string[]; taboo: string[] }} */
+  styleJson: jsonb("style_json").notNull().default('{}'),
+  status: varchar("status", { length: 20 }).notNull().default('active'),
+  cardUpdatedAt: customTimestamptz("card_updated_at", { precision: 3 }),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [index("idx_personas_client").on(table.clientId)]);
+
+export const personaSources = pgTable("persona_sources", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personaId: uuid("persona_id").notNull(),
+  title: varchar("title", { length: 200 }).notNull(),
+  kind: varchar("kind", { length: 20 }).notNull().default('text'),
+  mainSpeaker: varchar("main_speaker", { length: 50 }).notNull().default(''),
+  occurredAt: customTimestamptz("occurred_at", { precision: 3 }),
+  rawText: text("raw_text").notNull(),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  progress: varchar("progress", { length: 200 }).notNull().default(''),
+  error: text("error"),
+  distilledAt: customTimestamptz("distilled_at", { precision: 3 }),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_persona_sources_persona").on(table.personaId, table.createdAt),
+  foreignKey({
+    columns: [table.personaId],
+    foreignColumns: [personas.id],
+    name: "persona_sources_persona_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const personaEpisodes = pgTable("persona_episodes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personaId: uuid("persona_id").notNull(),
+  sourceId: uuid("source_id"),
+  occurredAt: customTimestamptz("occurred_at", { precision: 3 }),
+  scene: varchar("scene", { length: 200 }).notNull().default(''),
+  problem: text("problem").notNull().default(''),
+  action: text("action").notNull().default(''),
+  basis: text("basis").notNull().default(''),
+  result: text("result").notNull().default(''),
+  lesson: text("lesson").notNull().default(''),
+  visibility: varchar("visibility", { length: 20 }).notNull().default('abstract'),
+  evidence: text("evidence").notNull().default(''),
+  tags: jsonb("tags").notNull().default('[]'),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_persona_episodes_persona").on(table.personaId, table.createdAt),
+  foreignKey({
+    columns: [table.personaId],
+    foreignColumns: [personas.id],
+    name: "persona_episodes_persona_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.sourceId],
+    foreignColumns: [personaSources.id],
+    name: "persona_episodes_source_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const personaQuotes = pgTable("persona_quotes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personaId: uuid("persona_id").notNull(),
+  sourceId: uuid("source_id"),
+  quote: text("quote").notNull(),
+  context: text("context").notNull().default(''),
+  tags: jsonb("tags").notNull().default('[]'),
+  uses: integer("uses").notNull().default(0),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_persona_quotes_persona").on(table.personaId, table.createdAt),
+  foreignKey({
+    columns: [table.personaId],
+    foreignColumns: [personas.id],
+    name: "persona_quotes_persona_id_fkey",
+  }).onDelete("cascade"),
+  foreignKey({
+    columns: [table.sourceId],
+    foreignColumns: [personaSources.id],
+    name: "persona_quotes_source_id_fkey",
+  }).onDelete("cascade"),
+]);
+
 export const accounts = pgTable("accounts", {
   id: uuid("id").primaryKey().defaultRandom(),
   accountName: varchar("account_name", { length: 255 }).notNull(),
@@ -783,6 +881,7 @@ export const accounts = pgTable("accounts", {
   competitorAccounts: text("competitor_accounts").notNull(),
   aiTopicSuggestions: text("ai_topic_suggestions").notNull(),
   clientId: uuid("client_id"),
+  personaId: uuid("persona_id"),
   recentPromotionGoals: text("recent_promotion_goals").notNull(),
   targetResult: text("target_result").notNull(),
   clientThoughts: text("client_thoughts").notNull(),
@@ -803,6 +902,12 @@ export const accounts = pgTable("accounts", {
   updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
 }, (table) => [
   index("idx_accounts_client_id").on(table.clientId),
+  index("idx_accounts_persona").on(table.personaId),
+  foreignKey({
+    columns: [table.personaId],
+    foreignColumns: [personas.id],
+    name: "accounts_persona_id_fkey",
+  }).onDelete("set null"),
   foreignKey({
     columns: [table.clientId],
     foreignColumns: [clients.id],
@@ -843,6 +948,10 @@ export const publishTaskLogs = pgTable("publish_task_logs", {
 export const accountDocumentsTable = accountDocuments;
 export const accountLoginStatusTable = accountLoginStatus;
 export const accountsTable = accounts;
+export const personasTable = personas;
+export const personaSourcesTable = personaSources;
+export const personaEpisodesTable = personaEpisodes;
+export const personaQuotesTable = personaQuotes;
 export const clientDocumentsTable = clientDocuments;
 export const clientsTable = clients;
 export const contentPlansTable = contentPlans;

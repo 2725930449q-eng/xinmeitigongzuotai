@@ -15,6 +15,7 @@ import { and, count, desc, eq, sql } from 'drizzle-orm';
 import { scripts, topics, accounts, clients, contentPlans, plans, planningDocuments } from '@server/database/schema';
 import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.interface';
 import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
+import { PersonasService } from '../personas/personas.service';
 import type { CreateScriptDto, UpdateScriptDto, ScriptQueryDto } from './scripts.dto';
 import type { NewMediaOperationAssistantOneOutput } from '@shared/plugin-types';
 
@@ -29,6 +30,8 @@ export class ScriptsService implements OnModuleInit {
     @Inject(DRIZZLE_DATABASE) private readonly db: PostgresJsDatabase,
     @Inject(CapabilityService)
     private readonly capabilityService: CapabilityService,
+    @Inject(PersonasService)
+    private readonly personasService: PersonasService,
   ) {}
 
   /** 后台创作并发上限：避免一次批量生成把本机 CPU/网络打满 */
@@ -372,7 +375,17 @@ export class ScriptsService implements OnModuleInit {
       }
     }
 
-    // 2. 构造 prompt
+    // 2. 取账号绑定的人物志（没有就返回 null，不影响原流程）
+    let personaContext: string | null = null;
+    try {
+      personaContext = await this.personasService.contextForAccount(topic.accountId);
+    } catch (error) {
+      this.logger.warn(
+        `读取人物志失败，按通用模式生成：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    // 3. 构造 prompt
     const userPrompt = this.buildScriptPrompt(
       topic.title,
       topic.coreHook ?? '',
@@ -382,6 +395,7 @@ export class ScriptsService implements OnModuleInit {
       dto.angle,
       dto.durationSeconds,
       planning,
+      personaContext,
     );
 
     const webSearch = (await this.capabilityService
@@ -481,6 +495,7 @@ export class ScriptsService implements OnModuleInit {
       topicQuotas: unknown;
       executionNotes: string | null;
     } | null,
+    personaContext?: string | null,
   ): string {
     const typeLabel =
       CONTENT_FORMAT_LABELS[scriptType] ?? '短视频';
@@ -539,6 +554,7 @@ export class ScriptsService implements OnModuleInit {
 - 核心看点/内容方向：${coreHook || '无'}
 - 用户指定选题角度：${angle || '请结合选题和完整规划判断最佳角度'}
 - 用户指定内容时长：${durationSeconds ? `${durationSeconds}秒` : '根据平台和选题合理安排'}${accountInfo}${clientSection}
+${personaContext ? `\n## 人物设定（这是账号出镜人，必须按他的判断标准和口吻写）\n${personaContext}\n` : ''}
 
 ## 输出格式（只输出这四部分，不要分镜表、不要时间码、不要表格）
 请严格按以下四段输出，用【】标记：
@@ -568,6 +584,7 @@ ${bodyInstruction}
 4. 正文要让观众听完/看完能拿到具体信息，不要空话套话；
 5. 不得违背方案、内容规划、账号档案、客户资料和合规禁忌；联网参考只能作为补充，无法核验的事实要标注待核实；
 6. 【剪映指令】必须与正文内容一致，只描述剪辑做法，不得新增正文里没有的观点或数据。
+7. 如果提供了【人物设定】：观点必须符合这个人的判断标准，语言要贴近他的表达习惯；原话样本可以化用，但不得整段照抄，不得编造他没有说过的话或没有经历过的案例。
 
 请直接输出这四部分内容，不要任何额外说明、不要 Markdown 代码块。`;
   }
