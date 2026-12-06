@@ -211,6 +211,58 @@ export class WritingMethodsService implements OnModuleInit {
     };
   }
 
+
+  /** 把爆款拆解的结论并进目标层级的方法论（钩子 + 结构 + 补充要求） */
+  async appendFromBreakdown(input: {
+    scope: MethodScope;
+    clientId?: string;
+    accountId?: string;
+    hookType?: string;
+    hookWhy?: string;
+    structures?: { name: string; steps: string }[];
+    notes?: string;
+  }): Promise<{ id: string; addedHooks: number; addedStructures: number }> {
+    const resolved = await this.resolve(input.accountId, input.clientId);
+    const config = resolved.config;
+
+    const hooks = new Set(config.hooks);
+    const beforeHooks = hooks.size;
+    if (input.hookType && input.hookType.trim()) hooks.add(input.hookType.trim());
+
+    const structures = [...config.structures];
+    let addedStructures = 0;
+    for (const item of input.structures ?? []) {
+      const name = item.name.trim().slice(0, 40);
+      const steps = item.steps.trim().slice(0, 300);
+      if (!name || !steps) continue;
+      if (structures.some((existing) => existing.name === name)) continue;
+      structures.push({ name, steps });
+      addedStructures += 1;
+    }
+
+    const notes = [config.notes, input.notes?.trim()].filter(Boolean).join(' ').slice(0, 800);
+
+    const result = await this.upsert({
+      scope: input.scope,
+      clientId: input.clientId,
+      accountId: input.accountId,
+      name: resolved.name,
+      config: {
+        ...config,
+        hooks: [...hooks],
+        structures,
+        notes,
+      },
+      enabled: true,
+    });
+
+    return {
+      id: result.id,
+      addedHooks: hooks.size - beforeHooks,
+      addedStructures,
+    };
+  }
+
   /** 给脚本/选题提示词用的文本块 */
   async resolveText(accountId?: string, clientId?: string): Promise<string> {
     const resolved = await this.resolve(accountId, clientId);

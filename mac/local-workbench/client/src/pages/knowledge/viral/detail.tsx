@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Copy, Flame, Loader2, RefreshCw, Save } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, Copy, Flame, Loader2, RefreshCw, Save } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@client/src/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
 import { Input } from '@client/src/components/ui/input';
 import { Textarea } from '@client/src/components/ui/textarea';
-import { getWork, reanalyze, updateWork } from '@client/src/api/viral';
+import { applyToMethod, getWork, reanalyze, updateWork } from '@client/src/api/viral';
+import { getList as listAccounts } from '@client/src/api/accounts';
+import { getList as listClients } from '@client/src/api/clients';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@client/src/components/ui/dialog';
 import { extractErrorMessage } from '@client/src/utils/error-message';
 import { cn } from '@client/src/lib/utils';
 
@@ -19,6 +22,10 @@ const ViralDetailPage = () => {
   const [transcript, setTranscript] = useState('');
   const [dirty, setDirty] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [methodOpen, setMethodOpen] = useState(false);
+  const [methodScope, setMethodScope] = useState<'system' | 'client' | 'account'>('account');
+  const [methodAccount, setMethodAccount] = useState('');
+  const [methodClient, setMethodClient] = useState('');
 
   const { data: work, isLoading } = useQuery({
     queryKey: ['viral-work', id],
@@ -37,6 +44,31 @@ const ViralDetailPage = () => {
       setTranscript(work.transcript);
     }
   }, [work, dirty]);
+
+  const { data: accountsData } = useQuery({
+    queryKey: ['accounts', 'viral-method'],
+    queryFn: () => listAccounts({ page: 1, pageSize: 100 }),
+    enabled: methodOpen,
+  });
+  const { data: clientsData } = useQuery({
+    queryKey: ['clients', 'viral-method'],
+    queryFn: () => listClients({ page: 1, pageSize: 100 }),
+    enabled: methodOpen,
+  });
+
+  const applyMutation = useMutation({
+    mutationFn: () =>
+      applyToMethod(id, {
+        scope: methodScope,
+        accountId: methodScope === 'account' ? methodAccount : undefined,
+        clientId: methodScope === 'client' ? methodClient : undefined,
+      }),
+    onSuccess: (result) => {
+      toast.success(`已写入方法论：新增钩子 ${result.addedHooks} 个、结构 ${result.addedStructures} 个`);
+      setMethodOpen(false);
+    },
+    onError: (error) => toast.error(extractErrorMessage(error, '写入失败')),
+  });
 
   const saveMutation = useMutation({
     mutationFn: () => updateWork(id, { title: title.trim(), transcript: transcript.trim() }),
@@ -93,6 +125,10 @@ const ViralDetailPage = () => {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" disabled={!breakdown} onClick={() => setMethodOpen(true)}>
+            <BookOpen className="mr-1 h-4 w-4" />
+            写入方法论
+          </Button>
           <Button
             size="sm"
             variant="secondary"
@@ -233,6 +269,77 @@ const ViralDetailPage = () => {
           ) : null}
         </div>
       </div>
+
+      <Dialog open={methodOpen} onOpenChange={setMethodOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>把拆解结论写入方法论</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <div className="text-[11.5px] text-[#8b8b98]">写入层级</div>
+              <select
+                value={methodScope}
+                onChange={(event) => setMethodScope(event.target.value as typeof methodScope)}
+                className="h-9 w-full rounded-[9px] border border-[#e9e9f0] bg-white px-2 text-[12.5px]"
+              >
+                <option value="account">账号级</option>
+                <option value="client">客户级</option>
+                <option value="system">系统默认</option>
+              </select>
+            </div>
+            {methodScope === 'account' ? (
+              <div className="space-y-1.5">
+                <div className="text-[11.5px] text-[#8b8b98]">账号</div>
+                <select
+                  value={methodAccount}
+                  onChange={(event) => setMethodAccount(event.target.value)}
+                  className="h-9 w-full rounded-[9px] border border-[#e9e9f0] bg-white px-2 text-[12.5px]"
+                >
+                  <option value="">选择账号</option>
+                  {(accountsData?.items ?? []).map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.accountName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            {methodScope === 'client' ? (
+              <div className="space-y-1.5">
+                <div className="text-[11.5px] text-[#8b8b98]">客户</div>
+                <select
+                  value={methodClient}
+                  onChange={(event) => setMethodClient(event.target.value)}
+                  className="h-9 w-full rounded-[9px] border border-[#e9e9f0] bg-white px-2 text-[12.5px]"
+                >
+                  <option value="">选择客户</option>
+                  {(clientsData?.items ?? []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.clientName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+            <div className="rounded-[10px] bg-[#fbfbfd] px-3 py-2 text-[11.5px] leading-relaxed text-[#8b8b98]">
+              会把钩子类型和拆出来的结构模板合并进去，句式已经自动进了句式库，写作时会自动引用。
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="secondary" size="sm" onClick={() => setMethodOpen(false)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              disabled={applyMutation.isPending || (methodScope === 'account' ? !methodAccount : methodScope === 'client' ? !methodClient : false)}
+              onClick={() => applyMutation.mutate()}
+            >
+              {applyMutation.isPending ? '写入中…' : '写入'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

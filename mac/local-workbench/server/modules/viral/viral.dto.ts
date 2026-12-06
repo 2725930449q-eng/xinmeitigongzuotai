@@ -93,3 +93,21 @@ export class ViralMetricsDto {
   @Type(() => Number)
   shares?: number;
 }
+
+export class FromScriptDto {
+  @IsUUID()
+  scriptId!: string;
+}
+
+export class ApplyMethodDto {
+  @IsIn(['system', 'client', 'account'])
+  scope!: 'system' | 'client' | 'account';
+
+  @IsOptional()
+  @IsUUID()
+  clientId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  accountId?: string;
+}

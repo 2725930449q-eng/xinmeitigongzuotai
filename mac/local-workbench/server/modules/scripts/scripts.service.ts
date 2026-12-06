@@ -17,6 +17,7 @@ import type { Script, ScriptListResponse, ContentFormat } from '@shared/api.inte
 import { CONTENT_FORMAT_LABELS } from '@shared/api.interface';
 import { PersonasService } from '../personas/personas.service';
 import { WritingMethodsService } from '../writing-methods/writing-methods.service';
+import { ViralService } from '../viral/viral.service';
 import { buildHookTypeList, buildWritingRules, checkBanned, BANNED_PHRASES } from './writing-rules';
 import { parseEditInstruction } from './edit-instruction';
 import type { CreateScriptDto, UpdateScriptDto, ScriptQueryDto } from './scripts.dto';
@@ -41,6 +42,8 @@ export class ScriptsService implements OnModuleInit {
     private readonly personasService: PersonasService,
     @Inject(WritingMethodsService)
     private readonly writingMethods: WritingMethodsService,
+    @Inject(ViralService)
+    private readonly viralService: ViralService,
   ) {}
 
   /** 后台创作并发上限：避免一次批量生成把本机 CPU/网络打满 */
@@ -645,7 +648,20 @@ export class ScriptsService implements OnModuleInit {
       );
     }
 
-    // 3. 取同账号表现最好的脚本做样本（没有就是空字符串）
+    // 3. 取爆款拆解沉淀的句式（只学句型）
+    let phrasesContext = '';
+    try {
+      phrasesContext = await this.viralService.phrasesForPrompt(8);
+      if (phrasesContext) {
+        this.logger.log(`已注入句式：${phrasesContext.split('\n').filter((line) => line.startsWith('- ')).length} 条`);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取句式库失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+
+    // 4. 取同账号表现最好的脚本做样本（没有就是空字符串）
     let samplesContext = '';
     try {
       samplesContext = await this.topSamples(topic.accountId, 2);
@@ -680,6 +696,7 @@ export class ScriptsService implements OnModuleInit {
       hook,
       methodContext,
       samplesContext,
+      phrasesContext,
     );
 
     const webSearch = (await this.capabilityService
@@ -798,6 +815,7 @@ export class ScriptsService implements OnModuleInit {
     hook?: string | null,
     methodContext?: string | null,
     samplesContext?: string | null,
+    phrasesContext?: string | null,
   ): string {
     const typeLabel =
       CONTENT_FORMAT_LABELS[scriptType] ?? '短视频';

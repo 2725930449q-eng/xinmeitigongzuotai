@@ -17,8 +17,10 @@ import { randomUUID } from 'node:crypto';
 
 import { ViralService } from './viral.service';
 import {
+  ApplyMethodDto,
   CreateViralTextDto,
   CreateViralVideoDto,
+  FromScriptDto,
   UpdateViralWorkDto,
 } from './viral.dto';
 
@@ -81,6 +83,12 @@ export class ViralController {
     return this.viral.createVideo(file, dto);
   }
 
+  /** 从自己的脚本一键拆解 */
+  @Post('from-script')
+  async fromScript(@Body() dto: FromScriptDto) {
+    return this.viral.createFromScript(dto.scriptId);
+  }
+
   @Get(':id')
   async getById(@Param('id') id: string) {
     return this.viral.getById(id);
@@ -89,6 +97,11 @@ export class ViralController {
   @Patch(':id')
   async update(@Param('id') id: string, @Body() dto: UpdateViralWorkDto) {
     return this.viral.update(id, dto);
+  }
+
+  @Post(':id/apply-to-method')
+  async applyToMethod(@Param('id') id: string, @Body() dto: ApplyMethodDto) {
+    return this.viral.applyToMethod(id, dto);
   }
 
   @Post(':id/analyze')

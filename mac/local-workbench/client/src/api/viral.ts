@@ -110,3 +110,14 @@ export const listPhrases = () =>
     () => axiosForBackend.get('/api/viral-works/phrases'),
     '获取句式库失败',
   );
+
+export const fromScript = (scriptId: string) =>
+  request<{ id: string }>(() => axiosForBackend.post('/api/viral-works/from-script', { scriptId }), '一键拆解失败');
+
+export const applyToMethod = (
+  workId: string,
+  body: { scope: 'system' | 'client' | 'account'; clientId?: string; accountId?: string },
+) => request<{ id: string; addedHooks: number; addedStructures: number }>(
+  () => axiosForBackend.post(`/api/viral-works/${workId}/apply-to-method`, body),
+  '写入方法论失败',
+);

@@ -3,9 +3,10 @@ import { ScriptsController } from './scripts.controller';
 import { ScriptsService } from './scripts.service';
 import { PersonasModule } from '../personas/personas.module';
 import { WritingMethodsModule } from '../writing-methods/writing-methods.module';
+import { ViralModule } from '../viral/viral.module';
 
 @Module({
-  imports: [PersonasModule, WritingMethodsModule],
+  imports: [PersonasModule, WritingMethodsModule, ViralModule],
   controllers: [ScriptsController],
   providers: [ScriptsService],
 })

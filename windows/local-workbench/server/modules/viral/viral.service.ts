@@ -16,9 +16,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { viralBreakdowns, viralWorks } from '@server/database/schema';
+import { accounts, scripts, viralBreakdowns, viralPhrases, viralWorks } from '@server/database/schema';
 import { LocalCapabilityService } from '@server/ai/local-capability.service';
-import type { CreateViralTextDto, UpdateViralWorkDto } from './viral.dto';
+import type { ApplyMethodDto, CreateViralTextDto, UpdateViralWorkDto } from './viral.dto';
+import { WritingMethodsService } from '../writing-methods/writing-methods.service';
 
 const BREAKDOWN_PLUGIN_ID = 'viral_breakdown_1';
 
@@ -49,6 +50,8 @@ export class ViralService {
     @Inject(DRIZZLE_DATABASE) private readonly db: PostgresJsDatabase,
     @Inject(LocalCapabilityService)
     private readonly capability: LocalCapabilityService,
+    @Inject(WritingMethodsService)
+    private readonly writingMethods: WritingMethodsService,
   ) {}
 
   private uploadRoot(): string {
@@ -243,6 +246,8 @@ export class ViralService {
       whyViral: result.whyViral ?? '',
     });
 
+    await this.savePhrases(workId, result.hookType ?? '', result.phrases ?? []);
+
     await this.db
       .update(viralWorks)
       .set({ status: 'done', progress: '拆解完成', error: null, updatedAt: new Date() })
@@ -250,6 +255,165 @@ export class ViralService {
 
     this.logger.log(`爆款拆解完成：${workId}`);
     return { id: workId };
+  }
+
+  /** 拆解出的句式去重入库 */
+  private async savePhrases(
+    workId: string,
+    hookType: string,
+    phrases: { text?: string; usage?: string }[],
+  ): Promise<number> {
+    let saved = 0;
+    for (const phrase of phrases) {
+      const text = (phrase.text ?? '').trim();
+      if (text.length < 4) continue;
+      const usage = (phrase.usage ?? '').trim();
+
+      const existing = await this.db
+        .select({ id: viralPhrases.id })
+        .from(viralPhrases)
+        .where(eq(viralPhrases.text, text))
+        .limit(1);
+
+      if (existing.length > 0) {
+        await this.db
+          .update(viralPhrases)
+          .set({ usage, hookType: hookType.slice(0, 50), updatedAt: new Date() })
+          .where(eq(viralPhrases.id, existing[0].id));
+        continue;
+      }
+
+      await this.db.insert(viralPhrases).values({
+        workId,
+        text,
+        usage,
+        hookType: hookType.slice(0, 50),
+      });
+      saved += 1;
+    }
+    return saved;
+  }
+
+  /** 从自己的脚本一键拆解 */
+  async createFromScript(scriptId: string) {
+    const rows = await this.db
+      .select({
+        id: scripts.id,
+        title: scripts.title,
+        content: scripts.content,
+        accountId: scripts.accountId,
+        performance: scripts.performance,
+        accountName: accounts.accountName,
+        platform: accounts.platform,
+      })
+      .from(scripts)
+      .leftJoin(accounts, eq(scripts.accountId, accounts.id))
+      .where(eq(scripts.id, scriptId))
+      .limit(1);
+
+    if (rows.length === 0) throw new NotFoundException('脚本不存在');
+    const script = rows[0];
+    if (!script.content.trim()) throw new BadRequestException('这篇脚本还没有正文，无法拆解');
+
+    const platformMap: Record<string, string> = {
+      douyin: 'douyin',
+      shipinhao: 'shipinhao',
+      xiaohongshu: 'xiaohongshu',
+    };
+
+    const [created] = await this.db
+      .insert(viralWorks)
+      .values({
+        title: script.title.slice(0, 300),
+        platform: platformMap[script.platform ?? ''] ?? 'other',
+        sourceType: 'text',
+        accountId: script.accountId,
+        scriptId: script.id,
+        transcript: script.content,
+        metrics: (script.performance as Record<string, unknown>) ?? {},
+        status: 'pending',
+        progress: '待拆解',
+      })
+      .returning({ id: viralWorks.id });
+
+    void this.analyze(created.id);
+    return { id: created.id };
+  }
+
+  /** 把拆解结论并进方法论 */
+  async applyToMethod(workId: string, dto: ApplyMethodDto) {
+    const rows = await this.db
+      .select()
+      .from(viralBreakdowns)
+      .where(eq(viralBreakdowns.workId, workId))
+      .limit(1);
+    if (rows.length === 0) throw new NotFoundException('这条作品还没有拆解结果');
+    const breakdown = rows[0];
+
+    const structures = ((breakdown.structure as { role?: string; content?: string }[]) ?? [])
+      .filter((item) => (item.role ?? '').trim() && (item.content ?? '').trim())
+      .slice(0, 6)
+      .map((item) => ({ name: `拆解·${String(item.role).slice(0, 30)}`, steps: String(item.content) }));
+
+    const notes = [breakdown.hookWhy, breakdown.whyViral ? `为什么爆：${breakdown.whyViral}` : '']
+      .filter(Boolean)
+      .join(' ');
+
+    const result = await this.writingMethods.appendFromBreakdown({
+      scope: dto.scope,
+      clientId: dto.clientId,
+      accountId: dto.accountId,
+      hookType: breakdown.hookType,
+      structures,
+      notes,
+    });
+
+    this.logger.log(
+      `拆解结论已写入方法论：work=${workId} scope=${dto.scope} 新增钩子=${result.addedHooks} 结构=${result.addedStructures}`,
+    );
+    return result;
+  }
+
+  /** 句式库（供写作引用与前端展示） */
+  async phraseLibrary(limit = 100) {
+    const rows = await this.db
+      .select({
+        id: viralPhrases.id,
+        text: viralPhrases.text,
+        usage: viralPhrases.usage,
+        hookType: viralPhrases.hookType,
+        workId: viralPhrases.workId,
+        createdAt: viralPhrases.createdAt,
+        workTitle: viralWorks.title,
+      })
+      .from(viralPhrases)
+      .leftJoin(viralWorks, eq(viralPhrases.workId, viralWorks.id))
+      .where(eq(viralPhrases.enabled, true))
+      .orderBy(desc(viralPhrases.createdAt))
+      .limit(limit);
+
+    return {
+      items: rows.map((row) => ({
+        ...row,
+        createdAt: row.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  /** 写作时可引用的句式（限制条数，避免提示词膨胀） */
+  async phrasesForPrompt(limit = 8): Promise<string> {
+    const rows = await this.db
+      .select({ text: viralPhrases.text, usage: viralPhrases.usage })
+      .from(viralPhrases)
+      .where(eq(viralPhrases.enabled, true))
+      .orderBy(desc(viralPhrases.createdAt))
+      .limit(limit);
+
+    if (rows.length === 0) return '';
+    return [
+      '## 可复用句式（只学句型，不要照抄内容）',
+      ...rows.map((row) => `- ${row.text}${row.usage ? `（用法：${row.usage}）` : ''}`),
+    ].join('\n');
   }
 
   private async updateStatus(workId: string, status: string, progress: string) {
@@ -271,6 +435,7 @@ export class ViralService {
         status: viralWorks.status,
         progress: viralWorks.progress,
         error: viralWorks.error,
+        scriptId: viralWorks.scriptId,
         createdAt: viralWorks.createdAt,
         transcriptLength: viralWorks.transcript,
       })
@@ -373,19 +538,8 @@ export class ViralService {
     return { id };
   }
 
-  /** 所有拆解出来的可复用句式 */
+  /** 兼容旧接口：句式库 */
   async phrases() {
-    const rows = await this.db
-      .select({ workId: viralBreakdowns.workId, phrases: viralBreakdowns.phrases })
-      .from(viralBreakdowns);
-
-    const items: { workId: string; text: string; usage: string }[] = [];
-    for (const row of rows) {
-      const list = (row.phrases as { text?: string; usage?: string }[]) ?? [];
-      for (const item of list) {
-        if (item?.text) items.push({ workId: row.workId, text: item.text, usage: item.usage ?? '' });
-      }
-    }
-    return { items };
+    return this.phraseLibrary();
   }
 }

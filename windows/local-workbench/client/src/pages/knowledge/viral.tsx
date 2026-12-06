@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileVideo, Flame, Loader2, Plus, Sparkles, Trash2, Type } from 'lucide-react';
+import { Copy, FileVideo, Flame, Loader2, Plus, Sparkles, Trash2, Type } from 'lucide-react';
 import { toast } from 'sonner';
 
 import { Button } from '@client/src/components/ui/button';
@@ -18,6 +18,7 @@ import { Label } from '@client/src/components/ui/label';
 import { Textarea } from '@client/src/components/ui/textarea';
 import {
   createTextWork,
+  listPhrases,
   createVideoWork,
   listWorks,
   removeWork,
@@ -55,6 +56,17 @@ const ViralPage = () => {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { data } = useQuery({ queryKey: ['viral-works'], queryFn: listWorks, refetchInterval: 5000 });
+  const { data: phraseData } = useQuery({ queryKey: ['viral-phrases'], queryFn: listPhrases });
+  const phrases = phraseData?.items ?? [];
+
+  const copyPhrase = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('句式已复制');
+    } catch {
+      toast.error('复制失败');
+    }
+  };
   const works = data?.items ?? [];
 
   const textMutation = useMutation({
@@ -123,6 +135,30 @@ const ViralPage = () => {
           新建拆解
         </Button>
       </div>
+
+      {phrases.length > 0 ? (
+        <Card className="mt-5 rounded-[18px]">
+          <CardContent className="p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-[13px] font-semibold text-[#17171c]">句式库（{phrases.length}）</div>
+              <div className="text-[11px] text-[#9a9aa6]">写作时会自动引用最近 8 条</div>
+            </div>
+            <div className="mt-3 grid gap-2 md:grid-cols-2">
+              {phrases.slice(0, 8).map((item) => (
+                <div key={item.text} className="group rounded-[12px] border border-[#f0f0f4] bg-[#fbfbfd] px-3 py-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="text-[12.5px] text-[#3f3f4a]">{item.text}</div>
+                    <button type="button" onClick={() => copyPhrase(item.text)} className="flex-shrink-0 text-[#9a9aa6] opacity-0 transition group-hover:opacity-100 hover:text-[#e8663d]">
+                      <Copy className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {item.usage ? <div className="mt-1 text-[11px] text-[#9a9aa6]">{item.usage}</div> : null}
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="mt-5 space-y-3">
         {works.length === 0 ? (

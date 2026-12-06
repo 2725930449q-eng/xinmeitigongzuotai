@@ -1020,6 +1020,7 @@ export const viralWorks = pgTable("viral_works", {
   sourceType: varchar("source_type", { length: 20 }).notNull().default('text'),
   accountId: uuid("account_id"),
   filePath: text("file_path"),
+  scriptId: uuid("script_id"),
   transcript: text("transcript").notNull().default(''),
   metrics: jsonb("metrics").notNull().default('{}'),
   status: varchar("status", { length: 20 }).notNull().default('pending'),
@@ -1058,6 +1059,25 @@ export const viralBreakdowns = pgTable("viral_breakdowns", {
     columns: [table.workId],
     foreignColumns: [viralWorks.id],
     name: "viral_breakdowns_work_id_fkey",
+  }).onDelete("cascade"),
+]);
+
+export const viralPhrases = pgTable("viral_phrases", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workId: uuid("work_id"),
+  text: text("text").notNull(),
+  usage: text("usage").notNull().default(''),
+  hookType: varchar("hook_type", { length: 50 }).notNull().default(''),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("idx_viral_phrases_text").on(table.text),
+  index("idx_viral_phrases_created").on(table.createdAt),
+  foreignKey({
+    columns: [table.workId],
+    foreignColumns: [viralWorks.id],
+    name: "viral_phrases_work_id_fkey",
   }).onDelete("cascade"),
 ]);
 
@@ -1104,6 +1124,7 @@ export const radarKeywordsTable = radarKeywords;
 export const writingMethodsTable = writingMethods;
 export const viralWorksTable = viralWorks;
 export const viralBreakdownsTable = viralBreakdowns;
+export const viralPhrasesTable = viralPhrases;
 export const radarItemsTable = radarItems;
 export const contentPlansTable = contentPlans;
 export const editingTasksTable = editingTasks;
