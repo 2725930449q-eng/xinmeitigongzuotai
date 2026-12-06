@@ -57,6 +57,7 @@ const navGroups: NavGroup[] = [
         children: [
           { path: '/topics', label: '选题创作' },
           { path: '/topics/library', label: '选题库' },
+          { path: '/topics/radar', label: '热点雷达' },
         ],
       },
       {

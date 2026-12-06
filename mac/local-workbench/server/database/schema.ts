@@ -915,6 +915,71 @@ export const accounts = pgTable("accounts", {
   }).onDelete("set null"),
 ]);
 
+// ===== 热点雷达：关键词订阅 + 抓取结果 =====
+
+export const radarKeywords = pgTable("radar_keywords", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  keyword: varchar("keyword", { length: 100 }).notNull(),
+  clientId: uuid("client_id"),
+  accountId: uuid("account_id"),
+  enabled: boolean("enabled").notNull().default(true),
+  lastRunAt: customTimestamptz("last_run_at", { precision: 3 }),
+  lastRunCount: integer("last_run_count").notNull().default(0),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_radar_keywords_enabled").on(table.enabled),
+  foreignKey({
+    columns: [table.clientId],
+    foreignColumns: [clients.id],
+    name: "radar_keywords_client_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "radar_keywords_account_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const radarItems = pgTable("radar_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  keywordId: uuid("keyword_id"),
+  clientId: uuid("client_id"),
+  accountId: uuid("account_id"),
+  title: varchar("title", { length: 500 }).notNull(),
+  url: text("url").notNull(),
+  urlHash: varchar("url_hash", { length: 64 }).notNull(),
+  snippet: text("snippet").notNull().default(''),
+  summary: text("summary").notNull().default(''),
+  siteName: varchar("site_name", { length: 200 }).notNull().default(''),
+  publishedAt: customTimestamptz("published_at", { precision: 3 }),
+  rerankScore: numeric("rerank_score", { precision: 4, scale: 2 }),
+  authority: integer("authority"),
+  relevance: numeric("relevance", { precision: 4, scale: 2 }).notNull().default('0'),
+  status: varchar("status", { length: 20 }).notNull().default('new'),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("idx_radar_items_url_hash").on(table.urlHash),
+  index("idx_radar_items_status").on(table.status, table.createdAt),
+  index("idx_radar_items_keyword").on(table.keywordId, table.createdAt),
+  foreignKey({
+    columns: [table.keywordId],
+    foreignColumns: [radarKeywords.id],
+    name: "radar_items_keyword_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.clientId],
+    foreignColumns: [clients.id],
+    name: "radar_items_client_id_fkey",
+  }).onDelete("set null"),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "radar_items_account_id_fkey",
+  }).onDelete("set null"),
+]);
+
 export const feishuConfig = pgTable("feishu_config", {
   id: uuid("id").primaryKey().defaultRandom(),
   appId: varchar("app_id", { length: 100 }).notNull(),
@@ -954,6 +1019,8 @@ export const personaEpisodesTable = personaEpisodes;
 export const personaQuotesTable = personaQuotes;
 export const clientDocumentsTable = clientDocuments;
 export const clientsTable = clients;
+export const radarKeywordsTable = radarKeywords;
+export const radarItemsTable = radarItems;
 export const contentPlansTable = contentPlans;
 export const editingTasksTable = editingTasks;
 export const feishuConfigTable = feishuConfig;

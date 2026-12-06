@@ -16,6 +16,6 @@ import { AiSettingsController } from './ai-settings.controller';
       useExisting: LocalCapabilityService,
     },
   ],
-  exports: [CapabilityService],
+  exports: [CapabilityService, LocalCapabilityService],
 })
 export class LocalCapabilityModule {}

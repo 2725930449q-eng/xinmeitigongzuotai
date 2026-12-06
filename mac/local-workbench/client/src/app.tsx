@@ -31,6 +31,7 @@ import AiSettingsPage from './pages/settings/ai';
 import DataApiSettingsPage from './pages/settings/data-api';
 import PersonasPage from './pages/knowledge/personas';
 import PersonaDetailPage from './pages/knowledge/personas/PersonaDetailPage';
+import RadarPage from './pages/topics/radar';
 
 const RoutesComponent = () => {
   return (
@@ -43,6 +44,7 @@ const RoutesComponent = () => {
         <Route path="planning/:id" element={<PlanningDocPage />} />
         <Route path="topics" element={<TopicsPage />} />
         <Route path="topics/library" element={<TopicsPage />} />
+        <Route path="topics/radar" element={<RadarPage />} />
         <Route path="topics/:id" element={<TopicDetailPage />} />
         <Route path="scripts" element={<Navigate to="/scripts/records" replace />} />
         <Route path="scripts/records" element={<ScriptRecordsPage />} />

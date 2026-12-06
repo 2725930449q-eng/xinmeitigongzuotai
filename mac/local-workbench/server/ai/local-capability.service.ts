@@ -95,37 +95,98 @@ export class LocalCapabilityService {
     return this.requestStream(messages, action, Number(input.temperature ?? NaN));
   }
 
-  private async searchWeb(query: string): Promise<string> {
-    const normalized = query.trim();
-    if (!normalized) return '未执行联网搜索：搜索词为空。';
-    this.logger.log(`开始联网搜索：${normalized.slice(0, 120)}`);
+  /** 调 DeepSeek Search API，返回结构化结果（无结果返回空数组） */
+  async searchItems(
+    query: string,
+    options: { count?: number; afterDays?: number } = {},
+  ): Promise<
+    {
+      title: string;
+      url: string;
+      snippet: string;
+      summary: string;
+      date: string | null;
+      siteName: string | null;
+      rerankScore: number;
+      authority: number | null;
+    }[]
+  > {
+    const keyword = query.trim();
+    if (!keyword) return [];
+
+    const afterDays = options.afterDays ?? 0;
+    let q = keyword;
+    if (afterDays > 0) {
+      const after = new Date(Date.now() - afterDays * 24 * 60 * 60 * 1000);
+      q = `${keyword} after:${after.toISOString().slice(0, 10)}`;
+    }
+
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 20000);
     try {
-      const response = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(normalized)}`, {
-        headers: { 'User-Agent': 'Liangce-Local-Workbench/1.0' },
+      const response = await fetch(`${this.baseUrl}/v1/tools/search`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ query: q, count: Math.min(options.count ?? 10, 50) }),
         signal: controller.signal,
       });
-      if (!response.ok) return `联网搜索失败：搜索服务返回 HTTP ${response.status}。`;
-      const html = await response.text();
-      const results: string[] = [];
-      const pattern = /<a[^>]+class="result__a"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-      let match: RegExpExecArray | null;
-      while ((match = pattern.exec(html)) && results.length < 8) {
-        const clean = (value: string) => value.replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/\s+/g, ' ').trim();
-        const title = clean(match[1]);
-        const snippet = clean(match[2]);
-        if (title && snippet) results.push(`${results.length + 1}. ${title}\n   ${snippet}`);
+      if (!response.ok) {
+        this.logger.warn(`联网搜索失败：HTTP ${response.status}`);
+        return [];
       }
-      return results.length > 0
-        ? `联网搜索结果（请核验时间与来源，不得把搜索摘要当作确定事实）：\n${results.join('\n')}`
-        : '联网搜索已执行，但未找到可用结果。';
+      const payload = (await response.json()) as {
+        results?: {
+          title?: string;
+          url?: string;
+          snippet?: string;
+          summary?: string;
+          date?: string | null;
+          site_name?: string | null;
+          rerank_score?: number;
+          authority?: number;
+        }[];
+      };
+      return (payload.results ?? [])
+        .filter((item) => item.title && item.url)
+        .map((item) => ({
+          title: String(item.title),
+          url: String(item.url),
+          snippet: item.snippet ?? '',
+          summary: item.summary ?? '',
+          date: item.date ?? null,
+          siteName: item.site_name ?? null,
+          rerankScore: typeof item.rerank_score === 'number' ? item.rerank_score : 0,
+          authority: typeof item.authority === 'number' ? item.authority : null,
+        }));
     } catch (error) {
-      this.logger.warn(`联网搜索失败：${error instanceof Error ? error.message : String(error)}`);
-      return '联网搜索失败，以下内容不得声称已完成联网核验。';
+      this.logger.warn(
+        `联网搜索失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+      return [];
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** 给模型读的搜索摘要 */
+  private async searchWeb(query: string): Promise<string> {
+    const normalized = query.trim();
+    if (!normalized) return '未执行联网搜索：搜索词为空。';
+
+    this.logger.log(`开始联网搜索：${normalized.slice(0, 120)}`);
+    const items = await this.searchItems(normalized, { count: 8 });
+    if (items.length === 0) {
+      return '联网搜索已执行，但没有取到可用结果（可能是搜索服务不可达或无匹配内容）。';
+    }
+
+    const lines = items.map((item, index) => {
+      const date = item.date ? item.date.slice(0, 10) : '日期未知';
+      return `${index + 1}. ${item.title}（${item.siteName ?? '来源未知'}，${date}）\n   ${item.summary || item.snippet}`;
+    });
+    return `联网搜索结果（请核验时间与来源，不得把摘要当作确定事实）：\n${lines.join('\n')}`;
   }
 
   private buildMessages(
