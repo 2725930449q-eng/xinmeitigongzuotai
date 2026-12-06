@@ -64,7 +64,6 @@ export const BenchmarkIcon = ({ className }: IconProps) => (
   </Frame>
 );
 
-/** 热点采集：火焰 + 热点信号 */
 export const TrendsIcon = ({ className }: IconProps) => (
   <Frame gradient={['#fcd34d', '#f97316']} className={className}>
     <path d="M12 21c3 0 5.2-2 5.2-4.8 0-3.4-3-4.6-3-7.4 0-1.1.4-2 .9-2.8-2.6.7-4.3 2.8-4.3 5.2 0 1.1-.6 1.7-1.3 1.7-.8 0-1.4-.7-1.4-1.8C6.8 13 6.8 16.2 12 21z" />

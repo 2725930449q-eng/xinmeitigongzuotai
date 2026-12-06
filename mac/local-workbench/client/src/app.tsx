@@ -21,7 +21,6 @@ import ReviewAccountsPage from './pages/review/accounts';
 import ReviewAccountDetailPage from './pages/review/accounts/AccountDetailPage';
 import ReviewBenchmarksPage from './pages/review/benchmarks';
 import ReviewBenchmarkDetailPage from './pages/review/benchmarks/BenchmarkDetailPage';
-import ReviewTrendsPage from './pages/review/trends';
 import AccountsPage from './pages/accounts';
 import AccountDetailPage from './pages/accounts/AccountDetailPage';
 import ClientsPage from './pages/clients';
@@ -62,7 +61,6 @@ const RoutesComponent = () => {
         <Route path="review/accounts/:id" element={<ReviewAccountDetailPage />} />
         <Route path="review/benchmarks" element={<ReviewBenchmarksPage />} />
         <Route path="review/benchmarks/:id" element={<ReviewBenchmarkDetailPage />} />
-        <Route path="review/trends" element={<ReviewTrendsPage />} />
         <Route path="accounts" element={<AccountsPage />} />
         <Route path="accounts/:id" element={<AccountDetailPage />} />
         <Route path="clients" element={<ClientsPage />} />

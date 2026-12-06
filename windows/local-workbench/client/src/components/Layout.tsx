@@ -89,7 +89,6 @@ const navGroups: NavGroup[] = [
         children: [
           { path: '/review/accounts', label: '自己账号' },
           { path: '/review/benchmarks', label: '对标账号' },
-          { path: '/review/trends', label: '热点采集' },
           { path: '/review', label: '数据复盘' },
         ],
       },
