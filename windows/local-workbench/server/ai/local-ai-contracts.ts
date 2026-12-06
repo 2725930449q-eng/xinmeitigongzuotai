@@ -56,6 +56,20 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
     task: '根据一条热点新闻，生成 5 个适合做短视频的选题角度。必须紧扣新闻事实，不得编造新闻中没有的数据或结论；角度之间要有差异，能覆盖观点、算账、亲历、避坑、对比等不同切法。每条给出标题（不超过 22 字）、开场钩子（一句口语，能直接念）、切入角度（一句话）。',
     shape: { angles: [{ title: 'string', hook: 'string', angle: 'string' }] },
   },
+  viral_breakdown_1: {
+    task: '你是短视频爆款拆解专家。输入是一条爆款作品的标题、平台、文案和可选数据。请拆解它为什么能爆：hookType 是钩子类型（反常识/算账/冲突/亲历/提问/对比之一），hookText 是原文开头钩子（照抄），hookWhy 说明它为什么能停住人（不超过 40 字）；structure 按内容顺序拆成 3-6 段，每段给出角色（如钩子/铺垫/转折/证据/收口）、内容概括和占比；painPoints 是它戳中的具体痛点；evidence 是它用的具体事实、数字或案例；emotions 是它引发的情绪；phrases 是 3-6 个可复用句式，每条给出原句和可替换的用法；whyViral 用一句话总结爆的原因。严格基于原文，不得编造原文没有的数据或事实。',
+    shape: {
+      hookType: 'string',
+      hookText: 'string',
+      hookWhy: 'string',
+      structure: [{ role: 'string', content: 'string', ratio: 'string' }],
+      painPoints: ['string'],
+      evidence: ['string'],
+      emotions: ['string'],
+      phrases: [{ text: 'string', usage: 'string' }],
+      whyViral: 'string',
+    },
+  },
   persona_topic_angles_1: {
     task: '根据一条人物事件，生成 5 个适合做短视频的选题角度。必须从这个事件本身长出来，不要泛泛讲道理；角度之间要有明显差异。每个角度给出标题（不超过 22 字）、开场钩子（一句口语，能直接念）、切入角度（一句话说明怎么讲）。不得编造事件中没有的事实、数字或结果。',
     shape: { angles: [{ title: 'string', hook: 'string', angle: 'string' }] },

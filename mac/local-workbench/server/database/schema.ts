@@ -1011,6 +1011,56 @@ export const writingMethods = pgTable("writing_methods", {
   }).onDelete("cascade"),
 ]);
 
+// ===== 爆款拆解：作品库 + 拆解卡 =====
+
+export const viralWorks = pgTable("viral_works", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  title: varchar("title", { length: 300 }).notNull().default(''),
+  platform: varchar("platform", { length: 20 }).notNull().default(''),
+  sourceType: varchar("source_type", { length: 20 }).notNull().default('text'),
+  accountId: uuid("account_id"),
+  filePath: text("file_path"),
+  transcript: text("transcript").notNull().default(''),
+  metrics: jsonb("metrics").notNull().default('{}'),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  progress: varchar("progress", { length: 200 }).notNull().default(''),
+  error: text("error"),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_viral_works_status").on(table.status, table.createdAt),
+  index("idx_viral_works_account").on(table.accountId),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "viral_works_account_id_fkey",
+  }).onDelete("set null"),
+]);
+
+export const viralBreakdowns = pgTable("viral_breakdowns", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workId: uuid("work_id").notNull(),
+  hookType: varchar("hook_type", { length: 50 }).notNull().default(''),
+  hookText: text("hook_text").notNull().default(''),
+  hookWhy: text("hook_why").notNull().default(''),
+  structure: jsonb("structure").notNull().default('[]'),
+  painPoints: jsonb("pain_points").notNull().default('[]'),
+  evidence: jsonb("evidence").notNull().default('[]'),
+  emotions: jsonb("emotions").notNull().default('[]'),
+  phrases: jsonb("phrases").notNull().default('[]'),
+  whyViral: text("why_viral").notNull().default(''),
+  model: varchar("model", { length: 100 }),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_viral_breakdowns_work").on(table.workId),
+  foreignKey({
+    columns: [table.workId],
+    foreignColumns: [viralWorks.id],
+    name: "viral_breakdowns_work_id_fkey",
+  }).onDelete("cascade"),
+]);
+
 export const feishuConfig = pgTable("feishu_config", {
   id: uuid("id").primaryKey().defaultRandom(),
   appId: varchar("app_id", { length: 100 }).notNull(),
@@ -1052,6 +1102,8 @@ export const clientDocumentsTable = clientDocuments;
 export const clientsTable = clients;
 export const radarKeywordsTable = radarKeywords;
 export const writingMethodsTable = writingMethods;
+export const viralWorksTable = viralWorks;
+export const viralBreakdownsTable = viralBreakdowns;
 export const radarItemsTable = radarItems;
 export const contentPlansTable = contentPlans;
 export const editingTasksTable = editingTasks;

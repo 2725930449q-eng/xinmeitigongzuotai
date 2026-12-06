@@ -1,10 +1,17 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import * as path from 'node:path';
-import { PDFParse, VerbosityLevel } from 'pdf-parse';
 import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 import { parseOffice } from 'officeparser';
 
+import * as canvasShim from '@napi-rs/canvas';
+
+// pdfjs-dist v6 在模块加载阶段就会访问这几个浏览器全局对象，
+// Node 环境下用 @napi-rs/canvas 补齐，避免 "DOMMatrix is not defined"。
+const globalScope = globalThis as unknown as Record<string, unknown>;
+if (!globalScope.DOMMatrix) globalScope.DOMMatrix = canvasShim.DOMMatrix;
+if (!globalScope.ImageData) globalScope.ImageData = canvasShim.ImageData;
+if (!globalScope.Path2D) globalScope.Path2D = canvasShim.Path2D;
 const TEXT_EXTENSIONS = new Set(['.txt', '.md']);
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif']);
 
@@ -28,6 +35,7 @@ export class AccountFileParserService {
     }
 
     if (ext === '.pdf') {
+      const { PDFParse, VerbosityLevel } = await import('pdf-parse');
       const parser = new PDFParse({
         data: new Uint8Array(buffer),
         verbosity: VerbosityLevel.ERRORS,

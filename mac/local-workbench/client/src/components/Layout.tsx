@@ -21,6 +21,7 @@ import {
   Plus,
   UserRound,
   BookOpen,
+  Flame,
 } from 'lucide-react';
 import VersionBadge from './VersionBadge';
 
@@ -106,6 +107,7 @@ const navGroups: NavGroup[] = [
     items: [
       { path: '/knowledge/personas', label: '人物志', icon: UserRound },
       { path: '/knowledge/methodology', label: '内容方法论', icon: BookOpen },
+      { path: '/knowledge/viral', label: '爆款拆解', icon: Flame },
     ],
   },
   {

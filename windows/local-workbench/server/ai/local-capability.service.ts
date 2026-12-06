@@ -95,6 +95,35 @@ export class LocalCapabilityService {
     return this.requestStream(messages, action, Number(input.temperature ?? NaN));
   }
 
+
+  /** DeepSeek ASR：16bit PCM WAV / Ogg Opus，单次 ≤120 秒、≤8MB */
+  async transcribeAudio(buffer: Buffer, filename = 'audio.wav'): Promise<string> {
+    if (!this.apiKey) throw new Error('未配置 AI 密钥，无法转写音频');
+    if (buffer.length === 0) throw new Error('音频内容为空');
+
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array(buffer)], { type: 'audio/wav' }), filename);
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 120000);
+    try {
+      const response = await fetch(`${this.baseUrl}/v1/tools/asr`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${this.apiKey}` },
+        body: form,
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '');
+        throw new Error(`音频转写失败（HTTP ${response.status}）：${detail.slice(0, 200)}`);
+      }
+      const payload = (await response.json()) as { text?: string };
+      return (payload.text ?? '').trim();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** 调 DeepSeek Search API，返回结构化结果（无结果返回空数组） */
   async searchItems(
     query: string,

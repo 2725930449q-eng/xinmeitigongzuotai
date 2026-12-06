@@ -33,6 +33,8 @@ import PersonasPage from './pages/knowledge/personas';
 import PersonaDetailPage from './pages/knowledge/personas/PersonaDetailPage';
 import RadarPage from './pages/topics/radar';
 import MethodologyPage from './pages/knowledge/methodology';
+import ViralPage from './pages/knowledge/viral';
+import ViralDetailPage from './pages/knowledge/viral/detail';
 
 const RoutesComponent = () => {
   return (
@@ -66,6 +68,8 @@ const RoutesComponent = () => {
         <Route path="clients" element={<ClientsPage />} />
         <Route path="clients/:id" element={<ClientDetailPage />} />
         <Route path="knowledge/methodology" element={<MethodologyPage />} />
+        <Route path="knowledge/viral" element={<ViralPage />} />
+        <Route path="knowledge/viral/:id" element={<ViralDetailPage />} />
         <Route path="knowledge/personas" element={<PersonasPage />} />
         <Route path="knowledge/personas/:id" element={<PersonaDetailPage />} />
         <Route path="settings/ai" element={<AiSettingsPage />} />
