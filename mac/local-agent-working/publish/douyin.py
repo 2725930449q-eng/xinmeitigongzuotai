@@ -318,7 +318,7 @@ def _preflight_state(page: Page) -> dict:
                 if (node.getAttribute && node.getAttribute('data-state') === 'checked') return true;
                 if (node.getAttribute && node.getAttribute('aria-selected') === 'true') return true;
                 const cls = (node.className || '').toString();
-                return /(^|[\s_-])(checked|selected|active)([\s_-]|$)/.test(cls)
+                return /(^|[\\s_-])(checked|selected|active)([\\s_-]|$)/.test(cls)
                     || /checked|selected|active/.test(cls);
             };
             // 从文字节点往上找 6 层，覆盖 Semi/Ant 的包装结构
@@ -433,6 +433,12 @@ def preflight_check(
             )
         time.sleep(2)
 
+    # 失败时把状态打出来，方便排查是哪个 DOM 判断失准
+    try:
+        print("   🧪 最终状态：", {k: v for k, v in state.items() if k != "text"})
+        print("   🧪 页面片段：", (state.get("text") or "")[:400].replace("\n", " "))
+    except Exception:
+        pass
     raise RuntimeError("发布前检查未通过：" + "、".join(failed))
 
 
