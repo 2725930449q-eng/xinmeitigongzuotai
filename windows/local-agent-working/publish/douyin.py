@@ -312,15 +312,23 @@ def _preflight_state(page: Page) -> dict:
             const cands = Array.from(row.querySelectorAll('label, span, div, p'))
                 .filter(el => (el.innerText || '').trim() === label);
             if (!cands.length) return null;
-            const el = cands[0];
-            // Semi/Ant 常把 input 放在文字外层，往上找 4 层
-            let node = el;
-            for (let i = 0; i < 4 && node; i += 1, node = node.parentElement) {
+            const isCheckedNode = (node) => {
+                if (!node) return false;
+                if (node.getAttribute && node.getAttribute('aria-checked') === 'true') return true;
+                if (node.getAttribute && node.getAttribute('data-state') === 'checked') return true;
+                if (node.getAttribute && node.getAttribute('aria-selected') === 'true') return true;
+                const cls = (node.className || '').toString();
+                return /(^|[\s_-])(checked|selected|active)([\s_-]|$)/.test(cls)
+                    || /checked|selected|active/.test(cls);
+            };
+            // 从文字节点往上找 6 层，覆盖 Semi/Ant 的包装结构
+            let node = cands[0];
+            for (let i = 0; i < 6 && node; i += 1, node = node.parentElement) {
                 const input = node.querySelector && node.querySelector('input');
-                if (input) return !!input.checked;
-                if (/checked|selected|active/.test((node.className || '').toString())) return true;
+                if (input && input.checked) return true;
+                if (isCheckedNode(node)) return true;
             }
-            return /checked|active|selected/.test((el.className || '').toString());
+            return false;
         };
         const saveRow = pick(['保存权限', '下载权限']);
         const timeRow = pick(['发布时间']);
@@ -363,8 +371,15 @@ def _preflight_failures(state: dict, title: str, tags: list, scheduled_at: str) 
             failed.append("定时时间正确")
         elif state.get("immediateChecked") is True:
             failed.append("已选定时发布")
-    elif state.get("immediateChecked") is not True:
-        failed.append("已选立即发布")
+    else:
+        # 立即发布的判定放宽：
+        # 只要没有出现「日期和时间」输入框，就说明当前不是定时态（默认立即发布）。
+        immediate_ok = state.get("immediateChecked") is True or (
+            state.get("hasScheduleTime") is not True
+            and "立即发布" in (state.get("text") or "")
+        )
+        if not immediate_ok:
+            failed.append("已选立即发布")
     return failed
 
 
