@@ -34,6 +34,13 @@ async function checkDatabase(value, options = {}) {
       await client.end({ timeout: 1 });
       if (error.code === '3D000') throw new Error('Local database does not exist. Create it before starting; existing data will not be changed.');
       if (!options.start || !['ECONNREFUSED', 'CONNECT_TIMEOUT'].includes(error.code)) throw new Error('Cannot connect to local PostgreSQL. Check its status and the local credentials.');
+      // macOS 不使用随包分发的 Windows 本地集群，直接提示启动 brew 服务
+      if (process.platform !== 'win32') {
+        throw new Error(
+          'PostgreSQL 未启动。请执行：brew services start postgresql@17，然后重试。' +
+            '（这是 macOS 版本，不依赖随包分发的 Windows 数据库集群）',
+        );
+      }
       const data = path.join(root, 'data', 'postgres');
       const bin = process.env.LOCAL_PG_BIN || path.join(process.env.ProgramFiles || 'C:\\Program Files', 'PostgreSQL', '17', 'bin');
       if (!fs.existsSync(path.join(data, 'PG_VERSION')) || !fs.existsSync(path.join(bin, 'pg_ctl.exe'))) {
