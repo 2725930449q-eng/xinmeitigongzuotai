@@ -296,11 +296,11 @@ function renderHeading(
   const className = clsx(
     'doc-heading outline-none focus:outline-none',
     isLevel1 &&
-      'text-[24px] font-bold text-slate-800 leading-tight pb-3 mb-6 border-b border-slate-200',
+      'text-[24px] font-bold text-[#17171c] leading-tight pb-3 mb-6 border-b border-[#ececf2]',
     isLevel2 &&
-      'text-[18px] font-semibold text-slate-800 mt-8 mb-3 leading-snug',
+      'text-[18px] font-semibold text-[#17171c] mt-8 mb-3 leading-snug',
     isLevel3 &&
-      'text-[16px] font-semibold text-slate-700 mt-6 mb-2 leading-snug',
+      'text-[16px] font-semibold text-[#3f3f4a] mt-6 mb-2 leading-snug',
   );
 
   return (
@@ -326,7 +326,7 @@ function renderParagraph(
   return (
     <div
       key={block.id}
-      className="doc-paragraph outline-none focus:outline-none text-[15px] leading-[1.75] text-slate-700 mb-3 break-words whitespace-pre-wrap"
+      className="doc-paragraph outline-none focus:outline-none text-[15px] leading-[1.75] text-[#3f3f4a] mb-3 break-words whitespace-pre-wrap"
       contentEditable
       suppressContentEditableWarning
       onInput={(e) => onInput(block.id, e)}
@@ -350,11 +350,11 @@ function renderList(
   return (
     <div
       key={block.id}
-      className="doc-list-wrapper text-[15px] leading-[1.75] text-slate-700 mb-3"
+      className="doc-list-wrapper text-[15px] leading-[1.75] text-[#3f3f4a] mb-3"
     >
       <ListTag className={listClassName}>
         {block.items.map((item: string, ii: number) => (
-          <li key={ii} className="marker:text-slate-400">
+          <li key={ii} className="marker:text-[#9a9aa6]">
             <div
               className="outline-none focus:outline-none inline-block min-w-[1ch]"
               contentEditable
@@ -389,13 +389,13 @@ function renderTable(
 ): React.ReactNode {
   return (
     <div key={block.id} className="doc-table-wrapper my-5 overflow-x-auto">
-      <table className="doc-table w-full border-collapse text-[14px] text-slate-700">
+      <table className="doc-table w-full border-collapse text-[14px] text-[#3f3f4a]">
         <thead>
           <tr className="bg-slate-50">
             {block.header.map((h: string, ci: number) => (
               <th
                 key={ci}
-                className="border border-slate-200 px-3 py-2 text-left font-semibold text-slate-600 text-[13px]"
+                className="border border-[#ececf2] px-3 py-2 text-left font-semibold text-[#5f5f6d] text-[13px]"
               >
                 {h}
               </th>
@@ -411,7 +411,7 @@ function renderTable(
               {row.map((cell: string, ci: number) => (
                 <td
                   key={ci}
-                  className="border border-slate-200 px-3 py-2 align-top"
+                  className="border border-[#ececf2] px-3 py-2 align-top"
                 >
                   <div
                     className="outline-none focus:outline-none min-h-[20px]"

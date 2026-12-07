@@ -10,7 +10,7 @@ import {
   CapabilityService,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { topics, accounts, contentPlans, planningDocuments, plans, clients, scripts } from '@server/database/schema';
+import { topics, accounts, contentPlans, planningDocuments, plans, clients, scripts, radarItems } from '@server/database/schema';
 import { eq, and, desc, asc, count, isNull, isNotNull, inArray, sql } from 'drizzle-orm';
 import type {
   Topic,
@@ -358,10 +358,58 @@ export class TopicsService {
     const libraryBrief = libraryTitles.length > 0
       ? `\n\n【选题库已有选题（禁止重复）】\n${libraryTitles.map((title, index) => `${index + 1}. ${title}`).join('\n')}\n以上标题已经进入正式选题库。本批次不得生成完全相同或仅改标点、空格、数字写法的标题；可以围绕同一业务换角度，但必须形成新的标题和新的内容切入点。`
       : '\n\n【选题库已有选题】当前没有已保留选题，请正常创作。';
-    const searchQuery = `${planRow.planTitle ?? ''} ${fullPlanning?.summary ?? planRow.planSummary ?? ''} ${topicDirection} 行业趋势 老板视角 招商加盟`;
+    // 联网检索：把行业、账号定位、人群都带上，并限定最近 90 天
+    // DeepSeek 搜索 query 上限 128 个字符，只保留最能定位的关键词
+    const searchQuery = [
+      clientInfo?.industry ?? '',
+      clientInfo?.businessProduct ?? '',
+      account?.accountPositioning ?? '',
+      account?.contentCategory ?? '',
+      account?.targetAudience ?? '',
+      '最新动态 趋势 案例',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 120);
+
     const webSearch = (await this.capabilityService
       .load('new_media_web_search_assistant_1')
-      .call('searchSummary', { query: searchQuery })) as string;
+      .call('searchSummary', { query: searchQuery, after_days: 90 })) as string;
+
+    // 热点雷达里与本账号/客户相关的近期热点，一并作为选题信号
+    let radarBrief = '';
+    try {
+      const radarRows = await this.db
+        .select({
+          title: radarItems.title,
+          siteName: radarItems.siteName,
+          publishedAt: radarItems.publishedAt,
+          relevance: radarItems.relevance,
+        })
+        .from(radarItems)
+        .where(
+          and(
+            eq(radarItems.status, 'new'),
+            sql`${radarItems.createdAt} > now() - interval '21 days'`,
+            sql`(${radarItems.accountId} = ${accountId} or ${radarItems.accountId} is null)`,
+          ),
+        )
+        .orderBy(desc(radarItems.relevance))
+        .limit(8);
+
+      if (radarRows.length > 0) {
+        radarBrief = `\n\n【近 21 天热点雷达（按相关度，可作为选题由头）】\n${radarRows
+          .map((row, index) => {
+            const date = row.publishedAt ? row.publishedAt.toISOString().slice(0, 10) : '日期未知';
+            return `${index + 1}. ${row.title}（${row.siteName || '来源未知'}，${date}）`;
+          })
+          .join('\n')}`;
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取热点雷达失败：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
     let methodContext = '';
     try {
       methodContext = await this.writingMethods.resolveText(accountId, account?.clientId ?? undefined);
@@ -373,7 +421,7 @@ export class TopicsService {
 
     const operationPlanWithSearch = `${operationPlan}${directionBrief}${libraryBrief}${
       methodContext ? `\n\n${methodContext}` : ''
-    }\n\n【联网参考（需核验）】\n${webSearch}`;
+    }${radarBrief}\n\n【联网参考（需核验，优先使用近 90 天的信息）】\n${webSearch}\n\n【时效要求】\n选题必须结合最近 3 个月的行业动态、政策或案例；不要用 2 年前的旧闻当新趋势。如果只找到旧信息，就做“常青型”选题，不要硬蹭过时热点。`;
 
     // 3. 调用 AI 插件生成选题
     this.logger.log(

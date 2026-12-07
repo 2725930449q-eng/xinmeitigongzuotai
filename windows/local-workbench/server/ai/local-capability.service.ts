@@ -68,7 +68,7 @@ export class LocalCapabilityService {
     input: CapabilityInput,
   ): Promise<unknown> {
     if (action === 'searchSummary' || pluginId === 'new_media_web_search_assistant_1') {
-      return this.searchWeb(String(input.query ?? input.user_prompt ?? ''));
+      return this.searchWeb(String(input.query ?? input.user_prompt ?? ''), Number(input.after_days ?? 0));
     }
 
     const messages = this.buildMessages(pluginId, action, input);
@@ -90,7 +90,7 @@ export class LocalCapabilityService {
     input: CapabilityInput,
   ): Promise<AsyncIterable<StreamChunk>> {
     if (action === 'searchSummary' || pluginId === 'new_media_web_search_assistant_1') {
-      const summary = await this.searchWeb(String(input.query ?? input.user_prompt ?? ''));
+      const summary = await this.searchWeb(String(input.query ?? input.user_prompt ?? ''), Number(input.after_days ?? 0));
       return (async function* searchStream() {
         yield { content: summary };
       })();
@@ -291,11 +291,15 @@ export class LocalCapabilityService {
     if (!keyword) return [];
 
     const afterDays = options.afterDays ?? 0;
-    let q = keyword;
-    if (afterDays > 0) {
-      const after = new Date(Date.now() - afterDays * 24 * 60 * 60 * 1000);
-      q = `${keyword} after:${after.toISOString().slice(0, 10)}`;
-    }
+    // DeepSeek 要求 query 不超过 128 字符，after: 后缀也要算进去
+    const suffix =
+      afterDays > 0
+        ? ` after:${new Date(Date.now() - afterDays * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}`
+        : '';
+    const base = keyword.length + suffix.length > 124
+      ? keyword.slice(0, Math.max(20, 124 - suffix.length))
+      : keyword;
+    const q = `${base.trim()}${suffix}`;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
@@ -310,7 +314,10 @@ export class LocalCapabilityService {
         signal: controller.signal,
       });
       if (!response.ok) {
-        this.logger.warn(`联网搜索失败：HTTP ${response.status}`);
+        const detail = await response.text().catch(() => '');
+        this.logger.warn(
+          `联网搜索失败：HTTP ${response.status}，query 长度 ${q.length}，${detail.slice(0, 160)}`,
+        );
         return [];
       }
       const payload = (await response.json()) as {
@@ -348,12 +355,15 @@ export class LocalCapabilityService {
   }
 
   /** 给模型读的搜索摘要 */
-  private async searchWeb(query: string): Promise<string> {
+  private async searchWeb(query: string, afterDays = 0): Promise<string> {
     const normalized = query.trim();
     if (!normalized) return '未执行联网搜索：搜索词为空。';
 
     this.logger.log(`开始联网搜索：${normalized.slice(0, 120)}`);
-    const items = await this.searchItems(normalized, { count: 8 });
+    const items = await this.searchItems(normalized, {
+      count: 10,
+      afterDays: Number.isFinite(afterDays) && afterDays > 0 ? afterDays : 0,
+    });
     if (items.length === 0) {
       return '联网搜索已执行，但没有取到可用结果（可能是搜索服务不可达或无匹配内容）。';
     }
@@ -362,7 +372,21 @@ export class LocalCapabilityService {
       const date = item.date ? item.date.slice(0, 10) : '日期未知';
       return `${index + 1}. ${item.title}（${item.siteName ?? '来源未知'}，${date}）\n   ${item.summary || item.snippet}`;
     });
-    return `联网搜索结果（请核验时间与来源，不得把摘要当作确定事实）：\n${lines.join('\n')}`;
+    const sorted = [...items].sort((a, b) => {
+      const da = a.date ? Date.parse(a.date) : 0;
+      const db = b.date ? Date.parse(b.date) : 0;
+      return db - da;
+    });
+    const fresh = sorted.filter((item) => {
+      if (!item.date) return false;
+      return Date.now() - Date.parse(item.date) <= 180 * 24 * 60 * 60 * 1000;
+    });
+
+    return [
+      '联网搜索结果（按发布时间从新到旧；请核验时间与来源，不得把摘要当作确定事实）：',
+      fresh.length > 0 ? `其中近 180 天内的有 ${fresh.length} 条，优先使用这些。` : '未取到近 180 天内的结果，注意不要引用过时信息。',
+      lines.join('\n'),
+    ].join('\n');
   }
 
   private buildMessages(
