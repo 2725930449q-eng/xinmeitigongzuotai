@@ -770,7 +770,7 @@ def _time_popup_dump(frame):
     try:
         return frame.evaluate("""() => {
             const leaves = Array.from(document.querySelectorAll('*')).filter(el =>
-                el.children.length === 0 && /^\d{1,2}$/.test((el.innerText || '').trim()));
+                el.children.length === 0 && /^\\d{1,2}$/.test((el.innerText || '').trim()));
             return leaves.slice(-40).map(el => {
                 const r = el.getBoundingClientRect();
                 return {t: (el.innerText || '').trim(), x: Math.round(r.left), y: Math.round(r.top),

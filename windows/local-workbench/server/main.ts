@@ -59,6 +59,11 @@ async function bootstrap() {
   app.useStaticAssets(join(process.cwd(), 'data', 'uploads'), {
     prefix: '/local-files',
   });
+  // 前端构建产物：/assets、/favicon 等静态文件直接返回，index:false 保证 / 仍走模板渲染
+  app.useStaticAssets(join(process.cwd(), 'dist', 'client'), {
+    prefix: '/',
+    index: false,
+  });
 
   await app.listen(port, host);
   logger.log(`Server running on ${host}:${port}`);

@@ -57,4 +57,47 @@ function flattenClientOutput() {
 
 flattenClientOutput();
 
+// 便携/本地版去掉第三方监控 SDK，避免断网拖慢首屏、避免业务数据外报
+function stripExternalTelemetry() {
+  const fs = require('node:fs');
+  const file = path.join(root, 'dist', 'client', 'index.html');
+  if (!fs.existsSync(file)) return;
+  const html = fs.readFileSync(file, 'utf8');
+  const cleaned = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, (block) =>
+    /ibytedapm|feishucdn|bytescm|slardar/i.test(block) ? '' : block,
+  );
+  if (cleaned !== html) {
+    fs.writeFileSync(file, cleaned, 'utf8');
+    console.log('[build] 已移除外部监控脚本');
+  }
+}
+
+stripExternalTelemetry();
+
+// 构建后自检：assets 里的 JS/CSS 必须存在，index.html 不应再引用外部 CDN
+function verifyClientOutput() {
+  const fs = require('node:fs');
+  const clientDir = path.join(root, 'dist', 'client');
+  const html = fs.readFileSync(path.join(clientDir, 'index.html'), 'utf8');
+  if (/ibytedapm|feishucdn|bytescm/i.test(html)) {
+    console.error('[build] 自检失败：index.html 仍引用外部监控脚本');
+    process.exit(1);
+  }
+  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+  if (assets.length === 0) {
+    console.error('[build] 自检失败：index.html 没有引用任何 /assets 资源');
+    process.exit(1);
+  }
+  for (const asset of assets) {
+    const file = path.join(clientDir, asset.replace(/^\//, ''));
+    if (!fs.existsSync(file)) {
+      console.error('[build] 自检失败：缺少资源 ' + asset);
+      process.exit(1);
+    }
+  }
+  console.log('[build] 自检通过：' + assets.length + ' 个静态资源');
+}
+
+verifyClientOutput();
+
 console.log('\n[build] 完成');
