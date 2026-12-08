@@ -43,13 +43,11 @@ if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
   bash "$ROOT/scripts-mac/configure-ai.sh" "$DEEPSEEK_API_KEY" "${DEEPSEEK_MODEL:-deepseek-chat}"
 fi
 
-say "3/4 启动服务（launchd 常驻）"
-if bash "$ROOT/scripts-mac/install-autostart.sh"; then
-  echo "· 已安装常驻服务，等待启动…"
-else
-  warn_fallback=1
-  echo "[注意] launchd 安装失败，退回前台守护（关闭终端后可能停止）"
-  bash "$ROOT/scripts-mac/start-all.sh"
+say "3/4 启动服务"
+# 默认用「用户会话 + nohup」，并生成桌面图标；launchd 在部分 Mac 上会被 provenance 阻止
+bash "$ROOT/scripts-mac/start-all.sh"
+if [ -f "$ROOT/scripts-mac/create-desktop-shortcut.sh" ]; then
+  bash "$ROOT/scripts-mac/create-desktop-shortcut.sh" >/dev/null 2>&1 || true
 fi
 
 say "4/4 启动后验收"

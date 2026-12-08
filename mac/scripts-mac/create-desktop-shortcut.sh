@@ -74,6 +74,7 @@ cat > "$APP_DIR/Contents/MacOS/launcher" <<LAUNCHER
 MAC_ROOT="$ROOT"
 LOG="\$HOME/Library/Logs/liangce-workbench.log"
 URL="http://127.0.0.1:8080"
+export PATH="\$HOME/pg17/bin:\$HOME/pg16/bin:\$HOME/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 
 mkdir -p "\$(dirname "\$LOG")"
 log() { echo "[\$(date '+%Y-%m-%d %H:%M:%S')] \$1" >> "\$LOG"; }
@@ -83,6 +84,15 @@ log "启动器被点击"
 port_ready() {
   curl -fsS -o /dev/null --max-time 2 "\$1" 2>/dev/null
 }
+
+# 数据库可能没在运行（Mac 重启后），先拉起来
+if ! pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
+  log "数据库未运行，启动 PostgreSQL"
+  if [ -d "\$HOME/pg-data" ] && command -v pg_ctl >/dev/null 2>&1; then
+    pg_ctl -D "\$HOME/pg-data" -l "\$HOME/pg-data/server.log" start >> "\$LOG" 2>&1 || true
+    sleep 2
+  fi
+fi
 
 if ! port_ready "\$URL"; then
   log "服务未运行，开始启动"

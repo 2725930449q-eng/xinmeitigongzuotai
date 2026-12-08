@@ -23,7 +23,7 @@ stop_one() {
       sleep 0.5
     done
     kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
-    echo "· $name 已停止（PID $pid）"
+    echo "· $name 已停止（PID ${pid}）"
   else
     echo "· $name 进程已不存在"
   fi
