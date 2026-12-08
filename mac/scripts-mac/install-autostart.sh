@@ -5,6 +5,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LAUNCH_DIR="$HOME/Library/LaunchAgents"
 NODE_BIN="$(command -v node)"
+NODE_DIR="$(dirname "$NODE_BIN")"
+# launchd 不继承登录 shell 的 PATH，把 node、本地编译的 PostgreSQL、~/bin 都写进去
+SERVICE_PATH="$NODE_DIR:$HOME/pg17/bin:$HOME/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 mkdir -p "$LAUNCH_DIR" "$ROOT/.run"
 
 write_plist() {
@@ -28,7 +31,7 @@ write_plist() {
   <key>StandardErrorPath</key><string>$logfile</string>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>PATH</key><string>$SERVICE_PATH</string>
   </dict>
 </dict>
 </plist>

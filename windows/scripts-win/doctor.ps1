@@ -74,7 +74,12 @@ if ($After) {
   try {
     $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:3000/api/health"
     if ($r.StatusCode -eq 200) { Pass "后端 http://127.0.0.1:3000 正常" } else { Bad "后端返回 $($r.StatusCode)" }
-  } catch { Bad "后端没有响应：看 local-workbench\logs\workbench-supervisor.log" }
+  } catch {
+    try {
+      $r0 = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:3000/"
+      if ($r0.StatusCode -eq 200) { Pass "后端 http://127.0.0.1:3000 正常（根路径）" } else { Bad "后端返回 $($r0.StatusCode)" }
+    } catch { Bad "后端没有响应：看 local-workbench\logs\workbench-supervisor.log" }
+  }
 
   try {
     $r2 = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:8080/"

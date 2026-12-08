@@ -5,6 +5,7 @@ import { LocalCapabilityModule } from './ai/local-capability.module';
 import { LocalFileModule } from './files/local-file.module';
 
 import { GlobalExceptionFilter } from './common/filters/exception.filter';
+import { HealthController } from './health.controller';
 import { ViewModule } from './modules/view/view.module';
 import { FeishuConfigModule } from './modules/feishu-config/feishu-config.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
@@ -28,6 +29,7 @@ import { UpdaterModule } from './modules/updater/updater.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 
 @Module({
+  controllers: [HealthController],
   imports: [
     LocalDatabaseModule,
     LocalCapabilityModule,

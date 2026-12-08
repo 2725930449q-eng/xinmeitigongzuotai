@@ -171,7 +171,12 @@ while ((Get-Date) -lt $deadline) {
   try {
     $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:3000/api/health"
     if ($r.StatusCode -eq 200) { $backend = $true }
-  } catch { }
+  } catch {
+    try {
+      $r0 = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:3000/"
+      if ($r0.StatusCode -eq 200) { $backend = $true }
+    } catch { }
+  }
   try {
     $r2 = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "http://127.0.0.1:8080/"
     if ($r2.StatusCode -eq 200) { $frontend = $true }

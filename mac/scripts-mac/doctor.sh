@@ -6,6 +6,12 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# launchd / 新终端里可能没有这些路径，体检前统一补上
+for p in "$HOME/pg17/bin" "$HOME/pg16/bin" "$HOME/bin" "/opt/homebrew/bin" "/usr/local/bin"; do
+  [ -d "$p" ] && PATH="$p:$PATH"
+done
+export PATH
 WORKBENCH="$ROOT/local-workbench"
 AGENT="$ROOT/local-agent-working"
 MODE="${1:-}"
@@ -49,7 +55,7 @@ fi
 if command -v brew >/dev/null 2>&1; then
   pass "Homebrew $(brew --version 2>/dev/null | head -1 | awk '{print $2}')"
 else
-  bad "没有 Homebrew：/bin/bash -c \"\$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)\""
+  note "没有 Homebrew（不影响运行；只有需要自动安装依赖时才用得到）"
 fi
 
 title "浏览器（发布自动化必须用真 Chrome）"
@@ -109,10 +115,9 @@ fi
 
 if [ "$MODE" = "--after" ]; then
   title "运行状态"
-  if curl -fsS --max-time 5 http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
+  if curl -fsS --max-time 5 http://127.0.0.1:3000/api/health >/dev/null 2>&1 \
+     || curl -fsS --max-time 5 http://127.0.0.1:3000/ >/dev/null 2>&1; then
     pass "后端 http://127.0.0.1:3000 正常"
-  elif curl -fsS --max-time 5 http://127.0.0.1:3000/ >/dev/null 2>&1; then
-    pass "后端 http://127.0.0.1:3000 可访问"
   else
     bad "后端没有响应：看 local-workbench/logs/workbench-supervisor.log"
   fi

@@ -62,6 +62,11 @@ export default defineConfig({
       '/local-files': 'http://127.0.0.1:3000',
     },
   },
+  // 固定输出到 dist/client，避免预设把 root 指到 client 后产出 dist/client/client
+  build: {
+    outDir: path.resolve(__dirname, 'dist/client'),
+    emptyOutDir: true,
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, 'client/src'),
