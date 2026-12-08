@@ -6,8 +6,6 @@ import {
   CalendarRange,
   Lightbulb,
   Clapperboard,
-  Image,
-  Scissors,
   Send,
   BarChart3,
   Users,
@@ -15,8 +13,6 @@ import {
   Settings,
   ChevronRight,
   ChevronDown,
-  Sparkles,
-  KeyRound,
   Bell,
   Plus,
   UserRound,
@@ -70,8 +66,6 @@ const navGroups: NavGroup[] = [
           { path: '/scripts/records', label: '脚本记录' },
         ],
       },
-      { path: '/materials', label: '素材', icon: Image },
-      { path: '/editing', label: '剪辑', icon: Scissors },
       {
         path: '/publish',
         label: '发布',
@@ -110,11 +104,9 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    label: '设置',
+    label: '配置',
     items: [
-      { path: '/settings/ai', label: 'AI 接口配置', icon: Sparkles },
-      { path: '/settings/feishu', label: '飞书连接配置', icon: Settings },
-      { path: '/settings/data-api', label: '数据 API 配置', icon: KeyRound },
+      { path: '/settings', label: '设置', icon: Settings },
     ],
   },
 ];

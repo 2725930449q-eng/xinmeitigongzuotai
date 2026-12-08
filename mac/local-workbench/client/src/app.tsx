@@ -1,8 +1,9 @@
-import React from 'react';
+﻿import React from 'react';
 import { Route, Routes, Navigate } from 'react-router-dom';
 
 import Layout from './components/Layout';
 import NotFound from './pages/NotFound/NotFound';
+import SettingsPage from './pages/settings';
 import DashboardPage from './pages/dashboard';
 import PlansPage from './pages/plans';
 import PlanningPage from './pages/planning';
@@ -11,8 +12,6 @@ import TopicsPage from './pages/topics';
 import TopicDetailPage from './pages/topics/TopicDetailPage';
 import ScriptRecordsPage from './pages/scripts/ScriptRecordsPage';
 import ScriptEditorPage from './pages/scripts/ScriptEditorPage';
-import MaterialsPage from './pages/materials';
-import EditingPage from './pages/editing';
 import PublishPage from './pages/publish';
 import TaskQueuePage from './pages/publish/TaskQueuePage';
 import LoginStatusPage from './pages/publish/LoginStatusPage';
@@ -25,9 +24,6 @@ import AccountsPage from './pages/accounts';
 import AccountDetailPage from './pages/accounts/AccountDetailPage';
 import ClientsPage from './pages/clients';
 import ClientDetailPage from './pages/clients/ClientDetailPage';
-import FeishuSettingsPage from './pages/settings/feishu';
-import AiSettingsPage from './pages/settings/ai';
-import DataApiSettingsPage from './pages/settings/data-api';
 import PersonasPage from './pages/knowledge/personas';
 import PersonaDetailPage from './pages/knowledge/personas/PersonaDetailPage';
 import RadarPage from './pages/topics/radar';
@@ -51,8 +47,6 @@ const RoutesComponent = () => {
         <Route path="scripts" element={<Navigate to="/scripts/records" replace />} />
         <Route path="scripts/records" element={<ScriptRecordsPage />} />
         <Route path="scripts/records/:id" element={<ScriptEditorPage />} />
-        <Route path="materials" element={<MaterialsPage />} />
-        <Route path="editing" element={<EditingPage />} />
         <Route path="publish" element={<PublishPage />} />
         <Route path="publish/task-queue" element={<TaskQueuePage />} />
         <Route path="publish/login-status" element={<LoginStatusPage />} />
@@ -70,9 +64,10 @@ const RoutesComponent = () => {
         <Route path="knowledge/viral/:id" element={<ViralDetailPage />} />
         <Route path="knowledge/personas" element={<PersonasPage />} />
         <Route path="knowledge/personas/:id" element={<PersonaDetailPage />} />
-        <Route path="settings/ai" element={<AiSettingsPage />} />
-        <Route path="settings/feishu" element={<FeishuSettingsPage />} />
-        <Route path="settings/data-api" element={<DataApiSettingsPage />} />
+        <Route path="settings" element={<SettingsPage />} />
+        <Route path="settings/ai" element={<Navigate to="/settings" replace />} />
+        <Route path="settings/feishu" element={<Navigate to="/settings" replace />} />
+        <Route path="settings/data-api" element={<Navigate to="/settings" replace />} />
       </Route>
       <Route path="*" element={<NotFound />} />
     </Routes>

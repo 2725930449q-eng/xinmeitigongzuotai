@@ -12,10 +12,10 @@ export class AsrSettingsController {
     const allowed = (value: string) => {
       try {
         const url = new URL(value);
+        // 只要求本机回环地址；端口允许自动避让后的任意值
         return (
           ['http:', 'https:'].includes(url.protocol) &&
-          ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) &&
-          ['3000', '8080'].includes(url.port)
+          ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
         );
       } catch {
         return false;

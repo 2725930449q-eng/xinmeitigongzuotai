@@ -11,8 +11,8 @@ export class AiSettingsController {
     const allowed = (value: string) => {
       try {
         const u = new URL(value);
-        return ['http:', 'https:'].includes(u.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)
-          && ['3000', '8080'].includes(u.port);
+        // 只要求本机回环地址；端口允许自动避让后的任意值
+        return ['http:', 'https:'].includes(u.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname);
       } catch { return false; }
     };
     const remote = req.socket.remoteAddress || '';
