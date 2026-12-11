@@ -104,8 +104,15 @@ export class CreatePublishTaskDto implements PublishTaskCreateRequest {
 }
 
 export class CreatePublishTaskBatchDto implements PublishTaskCreateBatchRequest {
+  @IsOptional()
   @IsUUID()
-  accountId!: string;
+  @EmptyToUndefined()
+  accountId?: string;
+
+  /** account = 绑定账号档案；guest = 临时扫码发布 */
+  @IsOptional()
+  @IsIn(['account', 'guest'])
+  mode?: 'account' | 'guest';
 
   @IsArray()
   @ArrayMinSize(1)

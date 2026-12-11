@@ -182,6 +182,9 @@ const TaskQueuePage = () => {
 
   // ========== 表单状态 ==========
   const [formAccountId, setFormAccountId] = useState<string>('');
+  // account = 用账号档案发布（原有流程）；guest = 临时扫码发布，不建档案、不留登录态
+  const [publishMode, setPublishMode] = useState<'account' | 'guest'>('account');
+  const [formVisibility, setFormVisibility] = useState<'public' | 'private'>('public');
   const [formPlatforms, setFormPlatforms] = useState<TaskQueuePlatform[]>(['shipinhao', 'douyin']);
   const [logTask, setLogTask] = useState<PublishTaskQueueItem | null>(null);
   const [formTitle, setFormTitle] = useState('');
@@ -197,7 +200,12 @@ const TaskQueuePage = () => {
   const { data: accounts } = useAccountsSimple();
   const selectedAccount = accounts?.find(account => account.id === formAccountId);
   const accountPlatforms = selectedAccount ? decodeAccountPlatforms(selectedAccount.platforms ?? selectedAccount.platform) : [];
-  const availableTaskPlatforms = selectedAccount ? TASK_QUEUE_PLATFORMS.filter(platform => accountPlatforms.includes(platform)) : TASK_QUEUE_PLATFORMS;
+  const isGuestMode = publishMode === 'guest';
+  const availableTaskPlatforms = isGuestMode
+    ? TASK_QUEUE_PLATFORMS
+    : selectedAccount
+      ? TASK_QUEUE_PLATFORMS.filter(platform => accountPlatforms.includes(platform))
+      : TASK_QUEUE_PLATFORMS;
   const { data: loginStatusData, isLoading: loginLoading } =
     useAccountLoginStatusList();
 
@@ -236,6 +244,8 @@ const TaskQueuePage = () => {
     : 1;
 
   const resetForm = () => {
+    setPublishMode('account');
+    setFormVisibility('public');
     setFormAccountId('');
     setFormPlatforms(['shipinhao', 'douyin']);
     setFormTitle('');
@@ -298,7 +308,7 @@ const TaskQueuePage = () => {
   };
 
   const handleSubmit = () => {
-    if (!formAccountId) {
+    if (!isGuestMode && !formAccountId) {
       toast.error('请选择账号档案');
       return;
     }
@@ -344,14 +354,16 @@ const TaskQueuePage = () => {
 
     batchMutation.mutate(
       {
-        accountId: formAccountId,
+        ...(isGuestMode
+          ? { mode: 'guest' as const }
+          : { accountId: formAccountId }),
         platforms: formPlatforms,
         title: formTitle.trim(),
         hashtags: hashtags.length > 0 ? hashtags : undefined,
-        visibility: 'public' as const,
+        visibility: (isGuestMode ? formVisibility : 'public') as 'public' | 'private',
         scheduledTime: effectiveScheduledTime,
         videoPath: formVideoPath.trim(),
-        scriptId: formScriptId || undefined,
+        scriptId: isGuestMode ? undefined : formScriptId || undefined,
         drill: false,
       },
       {
@@ -390,6 +402,44 @@ const TaskQueuePage = () => {
             </DialogHeader>
             <div className="grid gap-4 py-3 max-h-[70vh] overflow-y-auto pr-1">
               <div className="grid gap-2">
+                <Label>发布对象</Label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPublishMode('account')}
+                    className={`flex-1 rounded-md border px-3 py-2 text-sm transition ${
+                      !isGuestMode
+                        ? 'border-[#7c5cfc] bg-[#f4f1ff] text-[#5b3df5]'
+                        : 'border-[#e6e6ec] bg-white text-[#5f5f6d] hover:bg-[#f7f7fa]'
+                    }`}
+                  >
+                    已有账号档案
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPublishMode('guest');
+                      setFormAccountId('');
+                      setFormScriptId('');
+                    }}
+                    className={`flex-1 rounded-md border px-3 py-2 text-sm transition ${
+                      isGuestMode
+                        ? 'border-[#7c5cfc] bg-[#f4f1ff] text-[#5b3df5]'
+                        : 'border-[#e6e6ec] bg-white text-[#5f5f6d] hover:bg-[#f7f7fa]'
+                    }`}
+                  >
+                    临时扫码发布
+                  </button>
+                </div>
+                {isGuestMode && (
+                  <p className="text-xs text-[#b4581b]">
+                    不创建客户与账号档案。创建后会依次打开浏览器，请当场扫码登录；
+                    每个平台都要扫一次，发布完成后不保留登录态（每个平台最长等 10 分钟）。
+                  </p>
+                )}
+              </div>
+              {!isGuestMode && (
+              <div className="grid gap-2">
                 <Label htmlFor="account">选择账号</Label>
                 <Select
                   value={formAccountId}
@@ -409,12 +459,14 @@ const TaskQueuePage = () => {
                   </SelectContent>
                 </Select>
               </div>
+              )}
 
               <div className="grid gap-2">
                 <Label>发布平台（可多选，按视频号→抖音顺序执行）</Label>
                 <div className="flex flex-wrap gap-4 rounded-md border border-slate-700 px-3 py-2">
                   {TASK_QUEUE_PLATFORMS.map((p) => {
-                    const disabled = !availableTaskPlatforms.includes(p);
+                    const privateBlocksSph = isGuestMode && formVisibility === 'private' && p === 'shipinhao';
+                    const disabled = !availableTaskPlatforms.includes(p) || privateBlocksSph;
                     return (
                       <label
                         key={p}
@@ -448,6 +500,35 @@ const TaskQueuePage = () => {
                 )}
               </div>
 
+              {isGuestMode && (
+                <div className="grid gap-2">
+                  <Label>可见范围</Label>
+                  <Select
+                    value={formVisibility}
+                    onValueChange={(value) => {
+                      const next = value as 'public' | 'private';
+                      setFormVisibility(next);
+                      // 视频号暂不支持「仅自己可见」，选私密时自动去掉视频号
+                      if (next === 'private') {
+                        setFormPlatforms((prev) => prev.filter((item) => item !== 'shipinhao'));
+                      }
+                    }}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="public">公开</SelectItem>
+                      <SelectItem value="private">仅自己可见（仅抖音）</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-slate-400">
+                    选「仅自己可见」时只能发抖音：视频号暂不支持该选项。
+                  </p>
+                </div>
+              )}
+
+              {!isGuestMode && (
               <div className="grid gap-2">
                 <Label>选择脚本（已创作完成）</Label>
                 <Select value={formScriptId} onValueChange={handleScriptChange}>
@@ -466,6 +547,7 @@ const TaskQueuePage = () => {
                   选中后自动填充标题、视频描述和话题；发布成功后该脚本状态变为「已发布」。
                 </p>
               </div>
+              )}
 
               <div className="grid gap-2">
                 <Label htmlFor="title">
@@ -763,7 +845,7 @@ const TaskQueuePage = () => {
                           </div>
                         </TableCell>
                         <TableCell className="text-slate-300 text-sm">
-                          {item.accountName || '-'}
+                          {item.accountName || (item.loginMode === 'guest' ? '临时发布' : '-')}
                         </TableCell>
                         <TableCell className="text-slate-300 text-sm">
                           {item.clientName || '-'}

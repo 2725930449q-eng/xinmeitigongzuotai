@@ -208,14 +208,20 @@ def read_identity(page: Page) -> dict:
 
     return {"sph_id": sph_id, "nickname": nickname}
 
-def ensure_login(page: Page):
+def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None):
     if check_login(page):
         print("✅ 视频号已登录")
         return
     print("⏳ 视频号未登录，请在浏览器里扫码（微信APP扫）...")
+    if on_wait:
+        try:
+            on_wait()
+        except Exception:
+            pass
     # 只打开一次，之后纯轮询当前页面，避免反复刷新
     page.goto(PLATFORM_URL, wait_until="domcontentloaded")
-    for i in range(60):
+    loops = max(1, int(timeout_seconds) // 3)
+    for i in range(loops):
         time.sleep(3)
         if _logged_in_now(page):
             print("✅ 视频号登录成功")
@@ -230,7 +236,7 @@ def ensure_login(page: Page):
                 # 扫码刚完成时页面会自己跳转，此时再 goto 会互相打断，
                 # 属于正常竞态，忽略并继续等待即可。
                 pass
-        print(f"   等待扫码... ({i+1}/60)")
+        print(f"   等待扫码... ({i+1}/{loops})")
     raise TimeoutError("视频号扫码超时")
 
 
@@ -1639,10 +1645,10 @@ def publish(page: Page):
     raise RuntimeError(f"视频号：未确认发表成功（当前 {current}）")
 
 
-def run(video_path: str, title: str = "", description: str = "", tags: list = None, scheduled_at: str = None, drill: bool = False, profile_dir: str = None):
+def run(video_path: str, title: str = "", description: str = "", tags: list = None, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None):
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
-        ensure_login(page)
+        ensure_login(page, login_timeout, on_qr_wait)
         upload_video(page, video_path)
         set_cover(page)
         fill_description(page, title, tags)

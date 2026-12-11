@@ -137,15 +137,25 @@ def read_identity(page: Page) -> dict:
     return {"nickname": nickname["value"]}
 
 
-def ensure_login(page: Page):
-    """确保登录，没登录就停在该页等用户扫码（不再反复跳转刷新）。"""
+def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None):
+    """确保登录，没登录就停在该页等用户扫码（不再反复跳转刷新）。
+
+    timeout_seconds: 等待上限，临时发布用 600 秒（10 分钟）
+    on_wait: 开始等待时回调（用于把任务状态上报为「待扫码」）
+    """
     if check_login(page):
         print("✅ 已登录")
         return
     print("⏳ 未登录，请在浏览器里扫码登录抖音...")
+    if on_wait:
+        try:
+            on_wait()
+        except Exception:
+            pass
     # 这里只打开一次登录页，之后纯轮询当前页面状态，避免每 5 秒刷新一次。
     page.goto(MANAGE_URL, wait_until="domcontentloaded")
-    for i in range(60):
+    loops = max(1, int(timeout_seconds) // 5)
+    for i in range(loops):
         time.sleep(5)
         if _logged_in_now(page):
             print("✅ 登录成功")
@@ -159,7 +169,7 @@ def ensure_login(page: Page):
             except Exception:
                 # 页面自身跳转时再 goto 会互相打断，属正常竞态，继续等待
                 pass
-        print(f"   等待扫码中... ({i+1}/60)")
+        print(f"   等待扫码中... ({i+1}/{loops})")
     raise TimeoutError("扫码登录超时")
 
 
@@ -732,7 +742,7 @@ def publish_now(page: Page, expected_title: str = ""):
     return False
 
 
-def run(video_path: str, title: str, description: str = "", tags: list = None, private: bool = True, scheduled_at: str = None, drill: bool = False, profile_dir: str = None):
+def run(video_path: str, title: str, description: str = "", tags: list = None, private: bool = True, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None):
     """完整发布流程
     scheduled_at: 'YYYY-MM-DD HH:MM'，不传则立即发布
     drill: 演练模式，走完上传与表单填写但不点发布
@@ -740,7 +750,7 @@ def run(video_path: str, title: str, description: str = "", tags: list = None, p
     """
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
-        ensure_login(page)
+        ensure_login(page, login_timeout, on_qr_wait)
         upload_video(page, video_path)
         fill_title(page, title, description, tags)
         set_cover_default(page)

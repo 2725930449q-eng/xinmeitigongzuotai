@@ -1033,6 +1033,10 @@ export interface PublishTaskQueueItem {
   id: string;
   accountId?: string;
   accountName?: string;
+  /** account = 绑定账号；guest = 临时扫码发布 */
+  loginMode?: 'account' | 'guest';
+  /** 临时发布扫码后读到的昵称 */
+  guestLabel?: string;
   clientId?: string;
   clientName?: string;
   platform: TaskQueuePlatform;
@@ -1097,7 +1101,10 @@ export interface PublishTaskCreateRequest {
 
 /** 批量创建：一次提交拆成主任务 + 每平台一条子任务。 */
 export interface PublishTaskCreateBatchRequest {
-  accountId: string;
+  /** account 模式必填；guest 模式可为空 */
+  accountId?: string;
+  /** account = 绑定账号档案（原有流程）；guest = 临时扫码发布 */
+  mode?: 'account' | 'guest';
   platforms: TaskQueuePlatform[];
   videoPath: string;
   title: string;

@@ -246,6 +246,10 @@ export const reviewAccountBindings = pgTable("review_account_bindings", {
 export const publishTaskQueue = pgTable("publish_task_queue", {
   id: uuid("id").primaryKey().defaultRandom(),
   accountId: uuid("account_id"),
+  // account = 绑定账号档案；guest = 临时扫码发布（不建档案，登录态不保留）
+  loginMode: varchar("login_mode", { length: 20 }).notNull().default('account'),
+  // 扫码后读到的平台昵称，仅用于展示与追溯
+  guestLabel: varchar("guest_label", { length: 255 }),
   platform: varchar("platform", { length: 20 }).notNull().default('douyin'),
   videoPath: text("video_path").notNull(),
   title: varchar("title", { length: 255 }).notNull(),

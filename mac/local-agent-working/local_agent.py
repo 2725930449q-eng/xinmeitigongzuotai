@@ -51,6 +51,15 @@ def _profile_dir(account_id: str, platform: str) -> str:
     return str(target)
 
 
+def _temp_profile_dir(cloud_id: str, platform: str) -> str:
+    """临时发布的浏览器目录：每个任务每个平台一份，用完即删，登录态不保留。"""
+    base = Path(__file__).parent / "browser_profiles" / "_temp"
+    safe = (cloud_id or "unknown").replace("/", "_").replace("\\", "_")
+    target = base / safe / platform
+    target.mkdir(parents=True, exist_ok=True)
+    return str(target)
+
+
 def _enqueue_cloud(item: dict):
     platform = PLATFORM_TO_LOCAL.get(item.get("platform"), item.get("platform"))
     # 同一云端任务只入队一次，避免崩溃恢复后重复执行
@@ -58,6 +67,12 @@ def _enqueue_cloud(item: dict):
     if existing and existing.get("status") in ("pending", "running", "success", "scheduled"):
         return
     account_id = item.get("accountId") or None
+    login_mode = item.get("loginMode") or ("guest" if not account_id else "account")
+    if login_mode == "guest":
+        profile_dir = _temp_profile_dir(item["id"], platform)
+    else:
+        profile_dir = _profile_dir(account_id, platform) if account_id else None
+
     task_store.add_task(
         platform=platform,
         video_path=item.get("videoPath") or "",
@@ -69,7 +84,7 @@ def _enqueue_cloud(item: dict):
         cloud_id=item["id"],
         source="cloud",
         account_id=account_id,
-        profile_dir=_profile_dir(account_id, platform) if account_id else None,
+        profile_dir=profile_dir,
         drill=bool(item.get("drill")),
     )
 

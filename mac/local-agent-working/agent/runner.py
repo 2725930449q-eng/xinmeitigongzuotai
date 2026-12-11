@@ -4,7 +4,10 @@
 """
 import json
 import sys
+import time
 import traceback
+from pathlib import Path
+
 from publish import douyin, sph
 from agent import task_store
 from agent.cloud_client import CloudClient
@@ -90,12 +93,38 @@ def _report_cloud(task: dict, status: str, result: dict = None, failure_reason: 
         print(f"   ⚠️ 云端回写失败: {e}")
 
 
+def _cleanup_temp_profile(profile_dir: str) -> None:
+    """临时发布结束后删除浏览器目录（登录态不保留）。"""
+    if not profile_dir or "_temp" not in profile_dir:
+        return
+    import shutil
+    target = Path(profile_dir)
+    # 目录形如 browser_profiles/_temp/<taskId>/<platform>，连父级任务目录一起删
+    if target.parent.name != "_temp":
+        target = target.parent
+    for attempt in range(5):
+        try:
+            shutil.rmtree(target, ignore_errors=False)
+            print(f"   🧹 已删除临时登录数据: {target}")
+            return
+        except Exception as exc:  # noqa: BLE001
+            if attempt == 4:
+                print(f"   ⚠️ 临时目录删除失败: {exc}")
+            time.sleep(1)
+
+
 def execute_task(task: dict) -> dict:
     """执行单个任务，回写终态。返回结果 dict。"""
     platform = task["platform"]
     account_id = task.get("account_id") or None
     profile_dir = task.get("profile_dir") or None
     drill = bool(task.get("drill"))
+    is_guest = bool(profile_dir and "_temp" in str(profile_dir))
+
+    def on_qr_wait():
+        print("   ⏳ 临时发布：等待扫码登录（最长 10 分钟）")
+        _log(task, "等待扫码登录（临时发布，登录态不保留）")
+        _report_cloud(task, "pending_qr")
     print(f"\n=== 开始执行任务 {task['id']} [{platform}] drill={drill} ===")
     CURRENT["cloud_id"] = task.get("cloud_id")
     _log(task, f"开始执行 {platform}（演练={drill}）")
@@ -110,6 +139,8 @@ def execute_task(task: dict) -> dict:
                 scheduled_at=task.get("scheduled_at"),
                 drill=drill,
                 profile_dir=profile_dir,
+                login_timeout=600 if is_guest else 300,
+                on_qr_wait=on_qr_wait if is_guest else None,
             )
         elif platform == "sph":
             sph.run(
@@ -119,6 +150,8 @@ def execute_task(task: dict) -> dict:
                 scheduled_at=task.get("scheduled_at"),
                 drill=drill,
                 profile_dir=profile_dir,
+                login_timeout=600 if is_guest else 300,
+                on_qr_wait=on_qr_wait if is_guest else None,
             )
         else:
             raise ValueError(f"未知平台: {platform}")
@@ -154,5 +187,8 @@ def execute_task(task: dict) -> dict:
         print(f"=== 任务 {task['id']} 失败 ({'待扫码' if waiting else '失败'}) ===")
         return {"status": "failed", "error": err, "waiting_login": waiting}
     finally:
+        # 临时发布：删掉一次性浏览器目录，登录态不保留
+        if is_guest:
+            _cleanup_temp_profile(profile_dir)
         # 任务结束就解绑，避免后续日志串到这条任务上
         CURRENT["cloud_id"] = None

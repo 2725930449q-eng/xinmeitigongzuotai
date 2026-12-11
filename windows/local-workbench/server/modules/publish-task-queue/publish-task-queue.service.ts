@@ -126,6 +126,8 @@ export class PublishTaskQueueService {
     failureReason: publishTaskQueue.failureReason,
     createdAt: publishTaskQueue.createdAt,
     updatedAt: publishTaskQueue.updatedAt,
+    loginMode: publishTaskQueue.loginMode,
+    guestLabel: publishTaskQueue.guestLabel,
     accountName: accounts.accountName,
     clientId: accounts.clientId,
     clientName: clients.clientName,
@@ -242,13 +244,28 @@ export class PublishTaskQueueService {
     const scheduledTime = toScheduledTime(dto.scheduledTime);
     const drill = dto.drill ?? false;
 
-    // 真发前必须确认登录态（已取消演练模式，所有任务都要校验）
-    await this.assertSessionsReady(dto.accountId, ordered);
+    // 临时扫码发布：不绑定账号，跳过登录态预检，由代理开浏览器现场扫码
+    const guest = dto.mode === 'guest';
+    if (guest) {
+      if (!dto.platforms?.length) {
+        throw new BadRequestException('临时发布请至少选择一个平台');
+      }
+    } else {
+      if (!dto.accountId) {
+        throw new BadRequestException('请选择发布账号');
+      }
+      // 真发前必须确认登录态（已取消演练模式，所有任务都要校验）
+      await this.assertSessionsReady(dto.accountId, ordered);
+    }
+
+    const accountId = guest ? null : dto.accountId!;
+    const loginMode = guest ? 'guest' : 'account';
 
     const mainRows = await this.db
       .insert(publishTaskQueue)
       .values({
-        accountId: dto.accountId,
+        accountId,
+        loginMode,
         platform: ordered[0],
         platforms: ordered,
         videoPath: dto.videoPath,
@@ -272,7 +289,8 @@ export class PublishTaskQueueService {
 
     for (const platform of ordered) {
       await this.db.insert(publishTaskQueue).values({
-        accountId: dto.accountId,
+        accountId,
+        loginMode,
         platform,
         platforms: [],
         parentId: mainId,
@@ -531,7 +549,11 @@ export class PublishTaskQueueService {
   /** 删除任务：主任务连同其平台子任务和执行日志一起删除。 */
   async remove(id: string): Promise<{ deleted: number }> {
     const rows = await this.db
-      .select({ id: publishTaskQueue.id, parentId: publishTaskQueue.parentId })
+      .select({
+        id: publishTaskQueue.id,
+        parentId: publishTaskQueue.parentId,
+        status: publishTaskQueue.status,
+      })
       .from(publishTaskQueue)
       .where(eq(publishTaskQueue.id, id))
       .limit(1);
@@ -541,9 +563,19 @@ export class PublishTaskQueueService {
     }
 
     const childRows = await this.db
-      .select({ id: publishTaskQueue.id })
+      .select({ id: publishTaskQueue.id, status: publishTaskQueue.status })
       .from(publishTaskQueue)
       .where(eq(publishTaskQueue.parentId, id));
+
+    // 正在执行 / 等扫码的任务不允许删除：删了代理仍在跑，可能照样发出去
+    const busy = [rows[0], ...childRows].some((row) =>
+      ['running', 'pending_qr'].includes(row.status),
+    );
+    if (busy) {
+      throw new BadRequestException(
+        '任务正在执行或等待扫码，请等它结束（或让它超时失败）后再删除',
+      );
+    }
 
     const ids = [id, ...childRows.map((row) => row.id)];
 
@@ -914,9 +946,17 @@ export class PublishTaskQueueService {
       })
       .where(eq(publishTaskQueue.id, parentId));
 
+    // 临时发布（guest）不写发布管理日历：没有账号档案，日历里无法归属
+    const mainRow = await this.db
+      .select({ loginMode: publishTaskQueue.loginMode, accountId: publishTaskQueue.accountId })
+      .from(publishTaskQueue)
+      .where(eq(publishTaskQueue.id, parentId))
+      .limit(1);
+    const isGuest = mainRow[0]?.loginMode === 'guest' || !mainRow[0]?.accountId;
+
     // 只要有一个平台发成功就回写日历，避免"部分成功"完全丢失记录
     const succeeded = children.filter((c) => okStatuses.includes(c.status));
-    if (succeeded.length > 0) {
+    if (!isGuest && succeeded.length > 0) {
       await this.syncPublishItems(parentId, succeeded, allOk);
     }
     // 脚本状态只在全部平台都成功时才置为已发布
@@ -1015,6 +1055,8 @@ export class PublishTaskQueueService {
   private mapTaskRow(row: {
     id: string;
     accountId: string | null;
+    loginMode?: string | null;
+    guestLabel?: string | null;
     platform: string;
     platforms?: string[] | null;
     parentId?: string | null;
@@ -1043,6 +1085,8 @@ export class PublishTaskQueueService {
       id: row.id,
       accountId: row.accountId ?? undefined,
       accountName: row.accountName ?? undefined,
+      loginMode: (row.loginMode as 'account' | 'guest' | undefined) ?? 'account',
+      guestLabel: row.guestLabel ?? undefined,
       clientId: row.clientId ?? undefined,
       clientName: row.clientName ?? undefined,
       platform: row.platform as PublishTaskQueueItem['platform'],
