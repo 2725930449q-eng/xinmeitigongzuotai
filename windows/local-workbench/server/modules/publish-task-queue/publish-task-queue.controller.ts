@@ -7,6 +7,7 @@ import {
   Param,
   Post,
   Query,
+  ServiceUnavailableException,
   UploadedFile,
   UseGuards, UseInterceptors, UsePipes, ValidationPipe,
 } from '@nestjs/common';
@@ -36,6 +37,7 @@ import {
 } from './publish-task-queue.dto';
 
 import { LocalAgentGuard } from './local-agent.guard';
+import { inspectAgentEnvironment } from './agent-runtime';
 import {
   ensureAgentRunning,
   getAgentStatus as getAgentStatusSnapshot,
@@ -71,6 +73,12 @@ export class PublishTaskQueueController {
     return getAgentStatusSnapshot();
   }
 
+  /** 环境自检：Python / Chrome / 代理是否就绪，部署到新电脑排查用 */
+  @Get('agent-env')
+  getAgentEnv() {
+    return inspectAgentEnvironment();
+  }
+
   @Post('start-agent')
   startAgent() {
     return ensureAgentRunning();
@@ -88,7 +96,15 @@ export class PublishTaskQueueController {
     if (!body?.accountId || !body?.platform) {
       throw new BadRequestException('请指定账号和平台');
     }
-    return startAccountLogin(body.accountId, body.platform);
+    const result = startAccountLogin(body.accountId, body.platform);
+    if (!result.running) {
+      // 拉起失败必须让前端看到原因，不能返回 200 让用户干等
+      throw new ServiceUnavailableException(
+        result.error ||
+          '未能启动登录浏览器：发布代理不可用，请在「账号登录态」页点「环境自检」查看详情。',
+      );
+    }
+    return result;
   }
 
   @Post('login-session/clear')

@@ -1166,9 +1166,14 @@ export const hotItems = pgTable("hot_items", {
   firstSeenAt: customTimestamptz("first_seen_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   lastSeenAt: customTimestamptz("last_seen_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   tags: jsonb("tags").notNull().default(sql`'[]'::jsonb`),
+  // content = 作品；topic = 话题（热榜里的 #话题#）
+  itemKind: varchar("item_kind", { length: 20 }).notNull().default("content"),
+  // 话题量：{ read_count?: number, discuss_count?: number, ... }，暂无则 null
+  topicStats: jsonb("topic_stats"),
   raw: jsonb("raw").notNull().default(sql`'{}'::jsonb`),
 }, (table) => [
   uniqueIndex("idx_hot_items_platform_external").on(table.platform, table.externalId),
+  index("idx_hot_items_kind").on(table.itemKind),
   index("idx_hot_items_platform_rank").on(table.platform, table.lastSeenAt, table.rank),
   index("idx_hot_items_title").on(table.title),
 ]);
@@ -1184,6 +1189,8 @@ export const hotItemMetrics = pgTable("hot_item_metrics", {
   shareCount: integer("share_count"),
   playCount: integer("play_count"),
   readCount: integer("read_count"),
+  // 爆款评分：{ score, level, components }，阶段 9 前为 null
+  viralScore: jsonb("viral_score"),
 }, (table) => [
   uniqueIndex("idx_hot_metrics_unique").on(table.platform, table.externalId, table.capturedAt),
   index("idx_hot_metrics_item").on(table.platform, table.externalId, table.capturedAt),
@@ -1198,6 +1205,8 @@ export const hotDetails = pgTable("hot_details", {
   author: varchar("author", { length: 200 }),
   publishedAt: customTimestamptz("published_at", { precision: 3 }),
   images: jsonb("images").notNull().default(sql`'[]'::jsonb`),
+  // 话题型条目的代表作：{ title, url, externalId, ... }
+  topWork: jsonb("top_work"),
   fetchedAt: customTimestamptz("fetched_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   uniqueIndex("idx_hot_details_platform_external").on(table.platform, table.externalId),
@@ -1221,6 +1230,8 @@ export const collectorAgents = pgTable("collector_agents", {
   agentId: varchar("agent_id", { length: 100 }).notNull(),
   version: varchar("version", { length: 50 }).notNull().default(""),
   lastSeenAt: customTimestamptz("last_seen_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // 采集端配置版本 "cfg-<sha256 前 12 位>"，变了说明采集端配置改过
+  configVersion: varchar("config_version", { length: 64 }).notNull().default(""),
   stats: jsonb("stats").notNull().default(sql`'{}'::jsonb`),
 }, (table) => [
   uniqueIndex("idx_collector_agents_agent").on(table.agentId),

@@ -16,6 +16,7 @@ import { PlanningDocsModule } from './modules/planning-docs/planning-docs.module
 import { TopicsModule } from './modules/topics/topics.module';
 import { PersonasModule } from './modules/personas/personas.module';
 import { RadarModule } from './modules/radar/radar.module';
+import { HotCollectorModule } from './modules/hot-collector/hot-collector.module';
 import { WritingMethodsModule } from './modules/writing-methods/writing-methods.module';
 import { ViralModule } from './modules/viral/viral.module';
 import { ScriptsModule } from './modules/scripts/scripts.module';
@@ -45,6 +46,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     TopicsModule,
     PersonasModule,
     RadarModule,
+    HotCollectorModule,
     WritingMethodsModule,
     ViralModule,
     ScriptsModule,

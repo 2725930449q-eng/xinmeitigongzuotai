@@ -1,11 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Loader2, RefreshCw, ShieldCheck, ShieldAlert } from 'lucide-react';
+import { Loader2, RefreshCw, ShieldAlert, ShieldCheck, Stethoscope } from 'lucide-react';
 
 import { Button } from '@client/src/components/ui/button';
 import { Badge } from '@client/src/components/ui/badge';
 import { Switch } from '@client/src/components/ui/switch';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@client/src/components/ui/dialog';
 import {
   Card,
   CardContent,
@@ -41,11 +47,32 @@ const LoginStatusPage = () => {
   const loginMutation = useMutation({
     mutationFn: (body: { accountId: string; platform: string }) =>
       api.startLoginSession(body),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      // 后端只在真的拉起进程时返回 running=true；否则把原因显示出来，别让用户干等
+      if (!result?.running) {
+        toast.error(result?.error || '未能启动登录浏览器，请点「环境自检」查看原因');
+        return;
+      }
       toast.success('已打开浏览器，请在其中完成扫码登录');
       void queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] });
     },
-    onError: () => toast.error('启动登录失败，请确认本地代理可用'),
+    onError: (error: unknown) => {
+      const message =
+        (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
+          ?.message ||
+        (error instanceof Error ? error.message : '');
+      toast.error(message || '启动登录失败，请点「环境自检」查看原因', {
+        duration: 8000,
+      });
+    },
+  });
+
+  const [envOpen, setEnvOpen] = useState(false);
+  const { data: envInfo, isFetching: envLoading, refetch: refetchEnv } = useQuery({
+    queryKey: ['publish-agent-env'],
+    queryFn: api.getAgentEnv,
+    enabled: envOpen,
+    refetchInterval: envOpen ? 5000 : false,
   });
 
   const clearMutation = useMutation({
@@ -90,6 +117,17 @@ const LoginStatusPage = () => {
             <ShieldCheck className="h-3.5 w-3.5" />
             已登录 {readyCount}/{totalCount}
           </Badge>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setEnvOpen(true);
+              void refetchEnv();
+            }}
+          >
+            <Stethoscope className="mr-1 h-4 w-4" />
+            环境自检
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -217,8 +255,91 @@ const LoginStatusPage = () => {
           </p>
         </CardContent>
       </Card>
+      <Dialog open={envOpen} onOpenChange={setEnvOpen}>
+        <DialogContent className="max-h-[86vh] overflow-y-auto sm:max-w-[720px]">
+          <DialogHeader>
+            <DialogTitle>环境自检</DialogTitle>
+          </DialogHeader>
+          {envLoading && !envInfo ? (
+            <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              检查中…
+            </div>
+          ) : !envInfo ? (
+            <p className="py-6 text-sm text-muted-foreground">读取失败，请稍后重试</p>
+          ) : (
+            <div className="space-y-3 text-sm">
+              <div className="rounded-md border border-border">
+                <EnvRow
+                  label="部署形态"
+                  ok
+                  value={envInfo.layout === 'portable' ? '便携版（自带 Python）' : '源码部署（venv）'}
+                />
+                <EnvRow
+                  label="Python"
+                  ok={Boolean(envInfo.python.path)}
+                  value={
+                    envInfo.python.path
+                      ? `${envInfo.python.path}（${envInfo.python.source}）`
+                      : '未找到：源码部署需要 venv，便携版需要包内 python/python.exe'
+                  }
+                />
+                <EnvRow
+                  label="Chrome"
+                  ok={Boolean(envInfo.chrome.path)}
+                  value={envInfo.chrome.path || '未安装 Chrome（Playwright 用系统 Chrome 发作品）'}
+                />
+                <EnvRow
+                  label="内置浏览器"
+                  ok={Boolean(envInfo.browsers.path)}
+                  value={
+                    envInfo.browsers.path ||
+                    '无（便携版包内 browsers/ 缺失时会依赖系统 Chrome）'
+                  }
+                  mono
+                />
+                <EnvRow
+                  label="发布代理"
+                  ok={envInfo.agent.running}
+                  value={envInfo.agent.running ? `运行中（pid ${envInfo.agent.pid}）` : '未运行'}
+                />
+                <EnvRow label="部署根目录" ok value={envInfo.deploymentRoot} mono />
+                <EnvRow label="代理目录" ok value={envInfo.agentRoot} mono />
+              </div>
+              <div className="rounded-md border border-border bg-muted/30 p-3 text-xs leading-6">
+                <div className="font-medium text-foreground">排查日志（把下面路径的文件发给技术）</div>
+                <div className="mt-1 font-mono break-all">{envInfo.logs.login}</div>
+                <div className="font-mono break-all">{envInfo.logs.supervisor}</div>
+                <div className="mt-2 text-muted-foreground">
+                  点开关后若提示失败，先看「环境自检」里哪一项是红的；Python / Chrome 缺失时浏览器无法打开。
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
+
+function EnvRow({
+  label,
+  value,
+  ok,
+  mono,
+}: {
+  label: string;
+  value: string;
+  ok: boolean;
+  mono?: boolean;
+}) {
+  return (
+    <div className="flex items-start gap-3 border-b border-border px-3 py-2 last:border-b-0">
+      <span className="w-[88px] shrink-0 text-muted-foreground">{label}</span>
+      <span className={ok ? 'text-emerald-500' : 'text-rose-500'}>{ok ? '✓' : '✗'}</span>
+      <span className={`min-w-0 flex-1 break-all ${mono ? 'font-mono text-xs' : ''}`}>{value}</span>
+    </div>
+  );
+}
 
 export default LoginStatusPage;

@@ -1,20 +1,15 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import * as fs from 'node:fs';
-import { join, resolve } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 
-/**
- * 真实项目目录。工作台可能通过英文联接目录（C:\liangce-workbench）启动，
- * 此时 process.cwd() 是联接路径，往上找 ../local-agent-working 会落到错误位置，
- * 必须先用 realpath 解析回真实路径。
- */
-export function realProjectRoot(): string {
-  try {
-    return realpathSync(process.cwd());
-  } catch {
-    return process.cwd();
-  }
-}
+import {
+  agentRoot,
+  bundledBrowsersPath,
+  readAgentPid,
+  realProjectRoot,
+  resolveAgentPython,
+} from './agent-runtime';
 
 /**
  * 发布代理启动器：工作台创建任务后自动拉起本地代理。
@@ -23,19 +18,20 @@ export function realProjectRoot(): string {
  * 1. 代理日志重定向到文件后，Python 默认用 GBK，遇到 emoji 会崩 → 强制 UTF-8。
  * 2. Playwright 启动浏览器会往系统临时目录写文件；受限环境下会 EPERM
  *    → 把 TMP/TEMP 指到项目内目录。
+ *
+ * Python 解释器来源由 agent-runtime.resolveAgentPython() 决定：
+ * 源码部署用 venv，便携版用包内自带的 python/python.exe。
  */
 export interface AgentStatus {
   running: boolean;
   pid?: number;
-}
-
-function agentRoot(): string {
-  return resolve(realProjectRoot(), '..', 'local-agent-working');
+  /** running=false 时说明原因，前端直接展示，不要静默吞掉 */
+  error?: string;
 }
 
 function readPid(pidFile: string): number | undefined {
   try {
-    const pid = Number(readFileSync(pidFile, 'utf8').trim());
+    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
     return Number.isFinite(pid) && pid > 0 ? pid : undefined;
   } catch {
     return undefined;
@@ -52,17 +48,39 @@ function isAlive(pid: number): boolean {
 }
 
 export function getAgentStatus(): AgentStatus {
-  const pidFile = join(agentRoot(), 'logs', 'agent.pid');
-  const pid = readPid(pidFile);
-  if (pid && isAlive(pid)) return { running: true, pid };
-  return { running: false };
+  const info = readAgentPid();
+  return info.running ? { running: true, pid: info.pid } : { running: false };
+}
+
+/** 便携版自带浏览器内核时，让 Playwright 用它，目标机器没装 Chrome 也能发作品 */
+function browsersEnv(): Record<string, string> {
+  const browsers = bundledBrowsersPath();
+  return browsers ? { PLAYWRIGHT_BROWSERS_PATH: browsers } : {};
+}
+
+/** 把启动失败原因同时写进登录日志，方便远程机器排查 */
+function logLoginFailure(message: string): void {
+  try {
+    const logsDir = join(agentRoot(), 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    const line = `[${new Date().toISOString()}] ${message}\n`;
+    fs.appendFileSync(join(logsDir, 'login-session.log'), line, 'utf8');
+  } catch {
+    // 日志写不进去也不能影响接口返回
+  }
 }
 
 /** 用指定账号+平台的独立 profile 启动一次性登录流程（打开浏览器等扫码）。 */
 export function startAccountLogin(accountId: string, platform: string): AgentStatus {
   const root = agentRoot();
-  const python = join(root, 'venv', 'Scripts', 'python.exe');
-  if (!existsSync(python)) return { running: false };
+  const pythonInfo = resolveAgentPython();
+  if (!pythonInfo.path) {
+    const error =
+      '未找到发布代理的 Python 运行环境（源码部署需要 local-agent-working/venv，便携版需要包内 python/python.exe）。' +
+      '请在「账号登录态」页点「环境自检」查看详情。';
+    logLoginFailure(error);
+    return { running: false, error };
+  }
 
   const tmpDir = join(root, 'logs', 'tmp');
   try {
@@ -71,10 +89,11 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
     // 已存在
   }
   const loginLog = join(root, 'logs', 'login-session.log');
+  logLoginFailure(`启动登录：account=${accountId} platform=${platform} python=${pythonInfo.path}（${pythonInfo.source}）`);
 
   try {
     const child = spawn(
-      python,
+      pythonInfo.path,
       ['-u', 'local_agent.py', '--login-account', accountId, '--login-platform', platform],
       {
         cwd: root,
@@ -84,6 +103,7 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
         windowsHide: true,
         env: {
           ...process.env,
+          ...browsersEnv(),
           PYTHONIOENCODING: 'utf-8',
           PYTHONUTF8: '1',
           TMP: tmpDir,
@@ -94,8 +114,10 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
     );
     child.unref();
     return { running: true, pid: child.pid };
-  } catch {
-    return { running: false };
+  } catch (error) {
+    const message = `拉起登录进程失败：${error instanceof Error ? error.message : String(error)}`;
+    logLoginFailure(message);
+    return { running: false, error: message };
   }
 }
 
@@ -106,8 +128,20 @@ export function ensureAgentRunning(): AgentStatus {
 
   const root = agentRoot();
   const supervisor = join(root, 'scripts', 'supervise-agent.js');
-  if (!existsSync(supervisor)) {
-    return { running: false };
+  if (!fs.existsSync(supervisor)) {
+    return {
+      running: false,
+      error: `发布代理启动脚本不存在：${supervisor}（部署包不完整？）`,
+    };
+  }
+
+  const pythonInfo = resolveAgentPython();
+  if (!pythonInfo.path) {
+    return {
+      running: false,
+      error:
+        '未找到发布代理的 Python 运行环境（源码部署需要 local-agent-working/venv，便携版需要包内 python/python.exe）。',
+    };
   }
 
   const tmpDir = join(root, 'logs', 'tmp');
@@ -125,16 +159,28 @@ export function ensureAgentRunning(): AgentStatus {
       windowsHide: true,
       env: {
         ...process.env,
+        ...browsersEnv(),
         PYTHONIOENCODING: 'utf-8',
         PYTHONUTF8: '1',
         TMP: tmpDir,
         TEMP: tmpDir,
+        // 便携版把 Python 放在部署根目录，交给 supervise-agent.js 直接用
+        LIANGCE_AGENT_PYTHON: pythonInfo.path,
       },
     });
     child.unref();
-  } catch {
-    return { running: false };
+  } catch (error) {
+    return {
+      running: false,
+      error: `拉起发布代理失败：${error instanceof Error ? error.message : String(error)}`,
+    };
   }
 
-  return getAgentStatus();
+  const now = getAgentStatus();
+  return now.running
+    ? now
+    : { running: false, error: '发布代理已启动但未就绪，看 logs/agent-supervisor.log' };
 }
+
+/** 兼容旧调用方：真实项目目录 */
+export { realProjectRoot };

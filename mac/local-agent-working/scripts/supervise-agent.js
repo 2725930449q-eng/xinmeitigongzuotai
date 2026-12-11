@@ -61,15 +61,36 @@ function releaseLock() {
   }
 }
 
+/**
+ * 找 Python：源码部署用 venv，便携版用包内自带的 python/python.exe。
+ * 工作台启动本脚本时会通过 LIANGCE_AGENT_PYTHON 直接指定，优先用它。
+ */
+function resolvePython() {
+  const candidates = [];
+  if (process.env.LIANGCE_AGENT_PYTHON) {
+    candidates.push({ python: process.env.LIANGCE_AGENT_PYTHON, source: 'env' });
+  }
+  candidates.push({ python: path.join(root, 'venv', 'Scripts', 'python.exe'), source: 'venv' });
+  // 便携版：<部署根>/app/local-agent-working → 上两层是部署根
+  const deploymentRoot = path.resolve(root, '..', '..');
+  candidates.push({ python: path.join(deploymentRoot, 'python', 'python.exe'), source: 'portable' });
+
+  for (const candidate of candidates) {
+    if (candidate.python && fs.existsSync(candidate.python)) {
+      log(`using python (${candidate.source}): ${candidate.python}`);
+      return candidate.python;
+    }
+  }
+  log(`python not found, tried: ${candidates.map((item) => item.python).join(' | ')}`);
+  return null;
+}
+
 async function main() {
   if (!acquireLock()) return;
 
-  const python =
-    process.platform === 'win32'
-      ? path.join(root, 'venv', 'Scripts', 'python.exe')
-      : path.join(root, 'venv', 'bin', 'python3');
-  if (!fs.existsSync(python)) {
-    log(`python not found: ${python}`);
+  const python = resolvePython();
+  if (!python) {
+    log('未找到 Python 运行环境：源码部署需要 venv，便携版需要包内 python/python.exe');
     releaseLock();
     process.exit(1);
   }

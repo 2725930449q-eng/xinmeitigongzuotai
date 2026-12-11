@@ -286,7 +286,13 @@ const healthy = () =>
       const err = fs.openSync(path.join(LOG_DIR, 'agent.err.log'), 'a');
       const child = spawn(agentPython, [agentMain], {
         cwd: AGENT,
-        env: { ...process.env, PYTHONUTF8: '1', LC_AGENT_BASE_URL: `http://127.0.0.1:${AppPort}` },
+        env: {
+          ...process.env,
+          PYTHONUTF8: '1',
+          // 包内自带 Chromium：目标电脑没装 Chrome 也能发作品
+          PLAYWRIGHT_BROWSERS_PATH: path.join(ROOT, 'browsers'),
+          LC_AGENT_BASE_URL: `http://127.0.0.1:${AppPort}`,
+        },
         detached: true,
         stdio: ['ignore', out, err],
         windowsHide: true,

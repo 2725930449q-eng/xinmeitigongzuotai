@@ -15,6 +15,12 @@ import {
 
 const PLATFORMS = new Set(['weibo', 'zhihu', 'toutiao', 'douyin', 'gzh', 'sph']);
 
+/** itemKind 只接受 content / topic，其他值一律按 content 处理（向前兼容） */
+function normalizeItemKind(value: unknown): string {
+  const kind = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return kind === 'topic' ? 'topic' : 'content';
+}
+
 export interface IngestItem {
   externalId: string;
   rank?: number | null;
@@ -25,6 +31,10 @@ export interface IngestItem {
   author?: string | null;
   publishedAt?: string | null;
   tags?: string[];
+  /** content = 作品；topic = 话题。缺省 content */
+  itemKind?: string;
+  /** 话题量，如 { read_count, discuss_count }；内部键名由采集端定义 */
+  topicStats?: Record<string, unknown> | null;
   raw?: Record<string, unknown>;
 }
 
@@ -38,6 +48,8 @@ export interface IngestMetric {
   shareCount?: number | null;
   playCount?: number | null;
   readCount?: number | null;
+  /** 爆款评分 { score, level, components }，阶段 9 前为 null */
+  viralScore?: Record<string, unknown> | null;
 }
 
 export interface IngestDetail {
@@ -48,6 +60,8 @@ export interface IngestDetail {
   author?: string | null;
   publishedAt?: string | null;
   images?: string[];
+  /** 话题型条目的代表作 { title, url, externalId } */
+  topWork?: Record<string, unknown> | null;
   fetchedAt?: string;
 }
 
@@ -105,6 +119,8 @@ export class HotCollectorService {
           publishedAt,
           lastSeenAt: capturedAt,
           tags: item.tags || [],
+            itemKind: normalizeItemKind(item.itemKind),
+            topicStats: item.topicStats ?? null,
           raw: item.raw || {},
         })
         .onConflictDoUpdate({
@@ -120,6 +136,8 @@ export class HotCollectorService {
             publishedAt,
             lastSeenAt: capturedAt,
             tags: item.tags || [],
+            itemKind: normalizeItemKind(item.itemKind),
+            topicStats: item.topicStats ?? null,
             raw: item.raw || {},
           },
         });
@@ -152,6 +170,7 @@ export class HotCollectorService {
           shareCount: metric.shareCount ?? null,
           playCount: metric.playCount ?? null,
           readCount: metric.readCount ?? null,
+          viralScore: metric.viralScore ?? null,
         })
         .onConflictDoNothing({
           target: [hotItemMetrics.platform, hotItemMetrics.externalId, hotItemMetrics.capturedAt],
@@ -179,6 +198,7 @@ export class HotCollectorService {
         author: detail.author || null,
         publishedAt,
         images: detail.images || [],
+        topWork: detail.topWork ?? null,
         fetchedAt,
       })
       .onConflictDoUpdate({
@@ -189,6 +209,7 @@ export class HotCollectorService {
           author: detail.author || null,
           publishedAt,
           images: detail.images || [],
+          topWork: detail.topWork ?? null,
           fetchedAt,
         },
       });
@@ -199,6 +220,8 @@ export class HotCollectorService {
     agentId?: string;
     version?: string;
     sentAt?: string;
+    /** 采集端配置版本 "cfg-<sha256 前 12 位>" */
+    configVersion?: string;
     stats?: Record<string, unknown>;
   }) {
     const agentId = String(body.agentId || '').trim();
@@ -206,21 +229,37 @@ export class HotCollectorService {
     const lastSeenAt = body.sentAt ? new Date(body.sentAt) : new Date();
     await this.db
       .insert(collectorAgents)
-      .values({ agentId, version: body.version || '', lastSeenAt, stats: body.stats || {} })
+      .values({
+        agentId,
+        version: body.version || '',
+        lastSeenAt,
+        configVersion: (body.configVersion || '').slice(0, 64),
+        stats: body.stats || {},
+      })
       .onConflictDoUpdate({
         target: [collectorAgents.agentId],
-        set: { version: body.version || '', lastSeenAt, stats: body.stats || {} },
+        set: {
+          version: body.version || '',
+          lastSeenAt,
+          configVersion: (body.configVersion || '').slice(0, 64),
+          stats: body.stats || {},
+        },
       });
     return { ok: true };
   }
 
-  async listHot(query: { platform?: string; date?: string; limit?: number }) {
+  async listHot(query: { platform?: string; date?: string; days?: number; limit?: number }) {
     const conditions = [];
     if (query.platform) conditions.push(eq(hotItems.platform, this.platform(query.platform)));
     if (query.date) {
       const from = new Date(`${query.date}T00:00:00+08:00`);
       const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
       conditions.push(gte(hotItems.lastSeenAt, from), lt(hotItems.lastSeenAt, to));
+    } else if (query.days && query.days > 0) {
+      // 最近 N 天：按采集时间倒推，供「近 7 天 / 近 30 天」使用
+      conditions.push(
+        gte(hotItems.lastSeenAt, new Date(Date.now() - query.days * 24 * 60 * 60 * 1000)),
+      );
     }
     const rows = await this.db
       .select()

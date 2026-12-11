@@ -114,8 +114,27 @@ export async function getLoginMatrix(): Promise<LoginMatrixItem[]> {
 export async function startLoginSession(body: {
   accountId: string;
   platform: string;
-}): Promise<{ running: boolean; pid?: number }> {
+}): Promise<{ running: boolean; pid?: number; error?: string }> {
   const res = await axiosForBackend.post('/api/publish-task-queue/login-session', body);
+  return res.data;
+}
+
+export interface AgentEnvInfo {
+  deploymentRoot: string;
+  projectRoot: string;
+  agentRoot: string;
+  layout: 'source' | 'portable' | string;
+  python: { path: string | null; source: string; exists: boolean };
+  chrome: { path: string | null; source: string };
+  agent: { running: boolean; pid?: number };
+  node: { execPath: string };
+  browsers: { path: string | null; envVar: string };
+  logs: { login: string; supervisor: string; pid: string };
+}
+
+/** 环境自检：部署到新电脑时排查 Python / Chrome / 代理是否就绪 */
+export async function getAgentEnv(): Promise<AgentEnvInfo> {
+  const res = await axiosForBackend.get('/api/publish-task-queue/agent-env');
   return res.data;
 }
 

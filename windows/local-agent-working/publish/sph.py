@@ -40,35 +40,52 @@ def _kill_profile_chrome(profile_dir: str) -> None:
             pass
 
 
+def _launch_once(pw, data_dir, headless: bool, channel: str | None):
+    """按指定 channel 启动持久化 context；channel=None 表示用 Playwright 自带 Chromium。"""
+    kwargs = dict(
+        user_data_dir=str(data_dir),
+        headless=headless,
+        no_viewport=True,
+        args=[
+            "--disable-blink-features=AutomationControlled",
+            "--test-type",
+            "--deny-permission-prompts",
+            "--window-size=1920,1080",
+            "--use-fake-ui-for-media-stream",
+        ],
+    )
+    if channel:
+        kwargs["channel"] = channel
+    return pw.chromium.launch_persistent_context(**kwargs)
+
+
 def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
+    """启动持久化 context。
+
+    优先用系统已装的 Chrome（channel=chrome）；便携版目标机器可能没装 Chrome，
+    这时自动回退到包内自带的 Chromium（PLAYWRIGHT_BROWSERS_PATH 指向便携版 browsers 目录）。
+    返回 (playwright, context, page)
+    """
     data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
     data_dir.mkdir(parents=True, exist_ok=True)
-    if profile_dir:
-        _kill_profile_chrome(str(data_dir))
     pw = sync_playwright().start()
     try:
-        context = pw.chromium.launch_persistent_context(
-            user_data_dir=str(data_dir),
-            channel="chrome",
-            headless=headless,
-            # 注：不要开 chromium_sandbox，当前环境会让 Chrome 启动即崩。
-            # 用 --test-type 抑制"不受支持的命令行标记"提示。
-            no_viewport=True,  # 让窗口大小决定视口，避免 viewport 与窗口不匹配导致布局错位
-            args=[
-                "--disable-blink-features=AutomationControlled",
-                "--test-type",
-                "--window-size=1920,1080",
-                "--deny-permission-prompts",
-                "--window-position=0,0",
-            ],
-        )
-    except Exception:
-        # 同上：启动失败要关掉 playwright，避免污染后续调用
+        context = _launch_once(pw, data_dir, headless, "chrome")
+    except Exception as chrome_error:  # noqa: BLE001
+        print(f"⚠️  系统 Chrome 启动失败，改用内置 Chromium：{chrome_error}")
         try:
-            pw.stop()
-        except Exception:
-            pass
-        raise
+            context = _launch_once(pw, data_dir, headless, None)
+        except Exception as chromium_error:  # noqa: BLE001
+            try:
+                pw.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            raise RuntimeError(
+                f"浏览器启动失败：系统 Chrome（{chrome_error}）；"
+                f"内置 Chromium（{chromium_error}）。"
+                "请确认已安装 Chrome，或使用带内置浏览器的便携版。"
+            )
+
     page = context.pages[0] if context.pages else context.new_page()
     return pw, context, page
 

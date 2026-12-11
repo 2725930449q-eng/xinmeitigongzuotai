@@ -53,11 +53,13 @@ export class HotQueryController {
   listHot(
     @Query('platform') platform?: string,
     @Query('date') date?: string,
+    @Query('days') days?: string,
     @Query('limit') limit?: string,
   ) {
     return this.service.listHot({
       platform,
       date,
+      days: days ? Number(days) : undefined,
       limit: limit ? Number(limit) : undefined,
     });
   }
