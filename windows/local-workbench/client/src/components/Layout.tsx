@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   FileText,
@@ -13,8 +13,6 @@ import {
   Settings,
   ChevronRight,
   ChevronDown,
-  Bell,
-  Plus,
   UserRound,
   BookOpen,
   Flame,
@@ -111,16 +109,8 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-/** 顶部欢迎语里的日期 */
-function todayLabel(): string {
-  const now = new Date();
-  const week = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
-  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${week}`;
-}
-
 const Layout = () => {
   const location = useLocation();
-  const navigate = useNavigate();
   const [expandedItems, setExpandedItems] = useState<Set<string>>(
     new Set(['/scripts']),
   );
@@ -280,43 +270,6 @@ const Layout = () => {
       </aside>
 
       <main className="flex flex-1 flex-col overflow-hidden">
-        <header className="topbar flex h-[58px] flex-shrink-0 items-center justify-between gap-4 px-7">
-          <div className="min-w-0">
-            <div className="truncate text-[11.5px] text-muted-foreground">欢迎回来</div>
-            <div className="truncate text-[13.5px] font-semibold tracking-tight text-foreground">
-              {LOCAL_USER_NAME} · <span className="font-normal text-muted-foreground">{todayLabel()}</span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#eeeef3] bg-white text-[#5f5f6d] transition hover:bg-[#f7f7fa]"
-              title="通知"
-            >
-              <Bell className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('/settings/ai')}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[#eeeef3] bg-white text-[#5f5f6d] transition hover:bg-[#f7f7fa]"
-              title="设置"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
-            {location.pathname !== '/publish/task-queue' && (
-              <button
-                type="button"
-                onClick={() => navigate('/publish/task-queue')}
-                className="flex h-8 items-center gap-1.5 rounded-[9px] bg-[#17171c] px-3.5 text-[12.5px] font-medium text-white transition hover:bg-[#26262f]"
-              >
-                <Plus className="h-4 w-4" />
-                新建任务
-              </button>
-            )}
-          </div>
-        </header>
-
         <div className="app-main-bg app-scroll flex-1 overflow-y-auto">
           <Outlet />
         </div>

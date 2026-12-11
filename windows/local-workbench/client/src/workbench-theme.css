@@ -77,12 +77,6 @@
       0 12px 28px -22px rgba(16, 24, 40, 0.22);
   }
 
-  /* 顶部欢迎栏 */
-  .topbar {
-    background: #ffffff;
-    border-bottom: 1px solid #f0f0f4;
-  }
-
   /* 看板列容器 */
   .board-column {
     background: #f1f1f5;
