@@ -66,6 +66,14 @@ export class PublishTaskQueueQueryDto {
   )
   @IsUUID()
   accountId?: string;
+
+  /** 来源筛选：account = 账号发布；guest = 临时扫码发布 */
+  @IsOptional()
+  @Transform(({ obj, key, value }) =>
+    obj[key] === '' ? undefined : value,
+  )
+  @IsIn(['account', 'guest'])
+  loginMode?: 'account' | 'guest';
 }
 
 export class CreatePublishTaskDto implements PublishTaskCreateRequest {
@@ -158,6 +166,11 @@ export class CreatePublishTaskBatchDto implements PublishTaskCreateBatchRequest 
   @IsOptional()
   @IsBoolean()
   drill?: boolean;
+
+  /** 重复任务确认后置 true，跳过重复提醒 */
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
 }
 
 export class ClaimPublishTaskDto implements PublishTaskClaimRequest {

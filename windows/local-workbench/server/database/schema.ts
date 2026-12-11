@@ -1122,6 +1122,135 @@ export const accountDocumentsTable = accountDocuments;
 export const accountLoginStatusTable = accountLoginStatus;
 export const accountsTable = accounts;
 export const personasTable = personas;
+
+// ==================== 热点采集（采集端推送） ====================
+
+export const hotSources = pgTable("hot_sources", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  platform: varchar("platform", { length: 32 }).notNull(),
+  listType: varchar("list_type", { length: 32 }).notNull().default("hot"),
+  enabled: boolean("enabled").notNull().default(true),
+  topN: integer("top_n").notNull().default(100),
+  intervalMinutes: integer("interval_minutes").notNull().default(30),
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("idx_hot_sources_platform_list").on(table.platform, table.listType),
+]);
+
+export const hotRuns = pgTable("hot_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  agentId: varchar("agent_id", { length: 100 }).notNull().default(""),
+  platform: varchar("platform", { length: 32 }).notNull(),
+  listType: varchar("list_type", { length: 32 }).notNull().default("hot"),
+  startedAt: customTimestamptz("started_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  finishedAt: customTimestamptz("finished_at", { precision: 3 }),
+  itemCount: integer("item_count").notNull().default(0),
+  status: varchar("status", { length: 20 }).notNull().default("running"),
+  error: text("error").notNull().default(""),
+}, (table) => [
+  index("idx_hot_runs_platform_time").on(table.platform, table.startedAt),
+]);
+
+export const hotItems = pgTable("hot_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  platform: varchar("platform", { length: 32 }).notNull(),
+  listType: varchar("list_type", { length: 32 }).notNull().default("hot"),
+  externalId: varchar("external_id", { length: 200 }).notNull(),
+  rank: integer("rank"),
+  title: varchar("title", { length: 500 }).notNull(),
+  url: text("url").notNull().default(""),
+  heat: integer("heat"),
+  summary: text("summary").notNull().default(""),
+  author: varchar("author", { length: 200 }),
+  publishedAt: customTimestamptz("published_at", { precision: 3 }),
+  firstSeenAt: customTimestamptz("first_seen_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  lastSeenAt: customTimestamptz("last_seen_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  tags: jsonb("tags").notNull().default(sql`'[]'::jsonb`),
+  raw: jsonb("raw").notNull().default(sql`'{}'::jsonb`),
+}, (table) => [
+  uniqueIndex("idx_hot_items_platform_external").on(table.platform, table.externalId),
+  index("idx_hot_items_platform_rank").on(table.platform, table.lastSeenAt, table.rank),
+  index("idx_hot_items_title").on(table.title),
+]);
+
+export const hotItemMetrics = pgTable("hot_item_metrics", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  platform: varchar("platform", { length: 32 }).notNull(),
+  externalId: varchar("external_id", { length: 200 }).notNull(),
+  capturedAt: customTimestamptz("captured_at", { precision: 3 }).notNull(),
+  likeCount: integer("like_count"),
+  collectCount: integer("collect_count"),
+  commentCount: integer("comment_count"),
+  shareCount: integer("share_count"),
+  playCount: integer("play_count"),
+  readCount: integer("read_count"),
+}, (table) => [
+  uniqueIndex("idx_hot_metrics_unique").on(table.platform, table.externalId, table.capturedAt),
+  index("idx_hot_metrics_item").on(table.platform, table.externalId, table.capturedAt),
+]);
+
+export const hotDetails = pgTable("hot_details", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  platform: varchar("platform", { length: 32 }).notNull(),
+  externalId: varchar("external_id", { length: 200 }).notNull(),
+  contentMarkdown: text("content_markdown").notNull().default(""),
+  contentHash: varchar("content_hash", { length: 80 }).notNull().default(""),
+  author: varchar("author", { length: 200 }),
+  publishedAt: customTimestamptz("published_at", { precision: 3 }),
+  images: jsonb("images").notNull().default(sql`'[]'::jsonb`),
+  fetchedAt: customTimestamptz("fetched_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("idx_hot_details_platform_external").on(table.platform, table.externalId),
+]);
+
+export const hotArchive = pgTable("hot_archive", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  platform: varchar("platform", { length: 32 }).notNull(),
+  externalId: varchar("external_id", { length: 200 }).notNull(),
+  kind: varchar("kind", { length: 20 }).notNull().default("html"),
+  path: text("path").notNull(),
+  bytes: integer("bytes").notNull().default(0),
+  sha256: varchar("sha256", { length: 80 }).notNull().default(""),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_hot_archive_item").on(table.platform, table.externalId),
+]);
+
+export const collectorAgents = pgTable("collector_agents", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  agentId: varchar("agent_id", { length: 100 }).notNull(),
+  version: varchar("version", { length: 50 }).notNull().default(""),
+  lastSeenAt: customTimestamptz("last_seen_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  stats: jsonb("stats").notNull().default(sql`'{}'::jsonb`),
+}, (table) => [
+  uniqueIndex("idx_collector_agents_agent").on(table.agentId),
+]);
+
+export const industries = pgTable("industries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: varchar("name", { length: 100 }).notNull(),
+  keywords: jsonb("keywords").notNull().default(sql`'[]'::jsonb`),
+  enabled: boolean("enabled").notNull().default(true),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("idx_industries_name").on(table.name),
+]);
+
+export const hotKeywords = pgTable("hot_keywords", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: varchar("name", { length: 100 }).notNull(),
+  industryId: uuid("industry_id"),
+  platforms: jsonb("platforms").notNull().default(sql`'[]'::jsonb`),
+  intervalHours: integer("interval_hours").notNull().default(6),
+  maxItems: integer("max_items").notNull().default(30),
+  enabled: boolean("enabled").notNull().default(true),
+  lastRunAt: customTimestamptz("last_run_at", { precision: 3 }),
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("idx_hot_keywords_name").on(table.name),
+  index("idx_hot_keywords_industry").on(table.industryId),
+]);
+
 export const personaSourcesTable = personaSources;
 export const personaEpisodesTable = personaEpisodes;
 export const personaQuotesTable = personaQuotes;
@@ -1147,3 +1276,13 @@ export const publishTaskQueueTable = publishTaskQueue;
 export const reviewsTable = reviews;
 export const scriptsTable = scripts;
 export const topicsTable = topics;
+
+export const hotSourcesTable = hotSources;
+export const hotRunsTable = hotRuns;
+export const hotItemsTable = hotItems;
+export const hotItemMetricsTable = hotItemMetrics;
+export const hotDetailsTable = hotDetails;
+export const hotArchiveTable = hotArchive;
+export const collectorAgentsTable = collectorAgents;
+export const industriesTable = industries;
+export const hotKeywordsTable = hotKeywords;

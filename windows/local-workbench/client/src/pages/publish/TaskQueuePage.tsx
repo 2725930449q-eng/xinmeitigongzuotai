@@ -9,6 +9,7 @@ import {
   ExternalLink,
   Upload,
   Trash2,
+  Ban,
   RotateCcw,
 } from 'lucide-react';
 import dayjs from 'dayjs';
@@ -61,8 +62,7 @@ import {
   usePublishTaskLogs,
   useRequestLoginCheck,
   useDeletePublishTask,
-  useRetryPublishTask,
-} from '@client/src/hooks/usePublishTaskQueue';
+  useRetryPublishTask, useCancelPublishTask } from '@client/src/hooks/usePublishTaskQueue';
 import * as publishTaskQueueApi from '@client/src/api/publish-task-queue';
 import * as scriptsApi from '@client/src/api/scripts';
 import { useQuery } from '@tanstack/react-query';
@@ -177,6 +177,7 @@ const TaskQueuePage = () => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [accountFilter, setAccountFilter] = useState<string>('all');
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [page, setPage] = useState<number>(DEFAULT_PAGE);
   const [dialogOpen, setDialogOpen] = useState(false);
 
@@ -230,14 +231,16 @@ const TaskQueuePage = () => {
     if (statusFilter !== 'all') q.status = statusFilter;
     if (platformFilter !== 'all') q.platform = platformFilter;
     if (accountFilter !== 'all') q.accountId = accountFilter;
+    if (sourceFilter !== 'all') q.loginMode = sourceFilter;
     return q;
-  }, [page, statusFilter, platformFilter, accountFilter]);
+  }, [page, statusFilter, platformFilter, accountFilter, sourceFilter]);
 
   const { data: listData, isLoading: listLoading } = usePublishTaskList(query);
   const batchMutation = useCreatePublishTaskBatch();
   const loginCheckMutation = useRequestLoginCheck();
   const deleteMutation = useDeletePublishTask();
   const retryMutation = useRetryPublishTask();
+  const cancelMutation = useCancelPublishTask();
 
   const totalPages = listData
     ? Math.max(1, Math.ceil(listData.total / DEFAULT_PAGE_SIZE))
@@ -352,21 +355,21 @@ const TaskQueuePage = () => {
       .map((t) => t.trim())
       .filter(Boolean);
 
-    batchMutation.mutate(
-      {
-        ...(isGuestMode
-          ? { mode: 'guest' as const }
-          : { accountId: formAccountId }),
-        platforms: formPlatforms,
-        title: formTitle.trim(),
-        hashtags: hashtags.length > 0 ? hashtags : undefined,
-        visibility: (isGuestMode ? formVisibility : 'public') as 'public' | 'private',
-        scheduledTime: effectiveScheduledTime,
-        videoPath: formVideoPath.trim(),
-        scriptId: isGuestMode ? undefined : formScriptId || undefined,
-        drill: false,
-      },
-      {
+    const buildPayload = (force = false) => ({
+      ...(isGuestMode ? { mode: 'guest' as const } : { accountId: formAccountId }),
+      platforms: formPlatforms,
+      title: formTitle.trim(),
+      hashtags: hashtags.length > 0 ? hashtags : undefined,
+      visibility: (isGuestMode ? formVisibility : 'public') as 'public' | 'private',
+      scheduledTime: effectiveScheduledTime,
+      videoPath: formVideoPath.trim(),
+      scriptId: isGuestMode ? undefined : formScriptId || undefined,
+      drill: false,
+      ...(force ? { force: true } : {}),
+    });
+
+    const submit = (force = false) => {
+      batchMutation.mutate(buildPayload(force), {
         onSuccess: (task) => {
           toast.success(
             `任务已创建，将依次发布到 ${task.children?.length ?? formPlatforms.length} 个平台`,
@@ -374,12 +377,23 @@ const TaskQueuePage = () => {
           setDialogOpen(false);
           resetForm();
         },
-        onError: (err) => {
+        onError: async (err) => {
           logger.error('创建任务失败', err);
-          toast.error(extractErrorMessage(err, '创建任务失败，请重试'));
+          const message = extractErrorMessage(err, '创建任务失败，请重试');
+          // 同一视频 30 分钟内重复提交：确认后带 force 再试一次
+          if (!force && message.includes('确认要再发一次')) {
+            const ok = await showConfirm(
+              `${message}\n\n点击「确定」继续创建，「取消」放弃。`,
+            );
+            if (ok) submit(true);
+            return;
+          }
+          toast.error(message);
         },
-      },
-    );
+      });
+    };
+
+    submit(false);
   };
 
   return (
@@ -774,6 +788,26 @@ const TaskQueuePage = () => {
                 </SelectContent>
               </Select>
             </div>
+
+            <div className="flex items-center gap-2">
+              <Label className="text-sm text-slate-400 whitespace-nowrap">来源</Label>
+              <Select
+                value={sourceFilter}
+                onValueChange={(v) => {
+                  setSourceFilter(v);
+                  setPage(DEFAULT_PAGE);
+                }}
+              >
+                <SelectTrigger className="w-[140px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部来源</SelectItem>
+                  <SelectItem value="account">账号发布</SelectItem>
+                  <SelectItem value="guest">临时发布</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -797,7 +831,7 @@ const TaskQueuePage = () => {
             </div>
           ) : (
             <>
-              <div className="rounded-md border border-slate-700/50 overflow-hidden">
+              <div className="rounded-md border border-slate-700/50 overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow className="hover:bg-transparent border-slate-700/50">
@@ -845,7 +879,12 @@ const TaskQueuePage = () => {
                           </div>
                         </TableCell>
                         <TableCell className="text-slate-300 text-sm">
-                          {item.accountName || (item.loginMode === 'guest' ? '临时发布' : '-')}
+                          {item.accountName ||
+                    (item.loginMode === 'guest'
+                      ? item.guestLabel
+                        ? `临时发布 · ${item.guestLabel}`
+                        : '临时发布'
+                      : '-')}
                         </TableCell>
                         <TableCell className="text-slate-300 text-sm">
                           {item.clientName || '-'}
@@ -911,6 +950,27 @@ const TaskQueuePage = () => {
                             >
                               查看
                             </Button>
+                            {['pending', 'running', 'pending_qr'].includes(item.status) && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="text-slate-300 hover:text-white"
+                                disabled={cancelMutation.isPending}
+                                title="取消任务；若在等扫码，会同时关闭浏览器"
+                                onClick={async () => {
+                                  const ok = await showConfirm(
+                                    '确定取消这条任务吗？如果正在等待扫码，浏览器会被关闭。',
+                                  );
+                                  if (!ok) return;
+                                  cancelMutation.mutate(item.id, {
+                                    onSuccess: () => toast.success('任务已取消'),
+                                    onError: (err: unknown) => toast.error(extractErrorMessage(err, '取消失败')),
+                                  });
+                                }}
+                              >
+                                <Ban className="h-4 w-4" />
+                              </Button>
+                            )}
                             {hasRetryable(item) && (
                               <Button
                                 variant="ghost"
@@ -951,7 +1011,14 @@ const TaskQueuePage = () => {
                                 if (!ok) return;
                                 deleteMutation.mutate(item.id, {
                                   onSuccess: () => toast.success('任务已删除'),
-                                  onError: () => toast.error('删除失败，请重试'),
+                                  onError: (err: unknown) => {
+                                    const message = extractErrorMessage(err, '删除失败，请重试');
+                                    toast.error(
+                                      message.includes('正在执行')
+                                        ? `${message}（可先用左侧取消按钮停止任务）`
+                                        : message,
+                                    );
+                                  },
                                 });
                               }}
                             >

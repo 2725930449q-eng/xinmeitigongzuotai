@@ -42,6 +42,28 @@ def _iso_to_local(iso: str = None) -> str | None:
         return None
 
 
+def _cleanup_stale_temp(max_age_hours: int = 2) -> int:
+    """清理 _temp 下超过 2 小时的残留浏览器目录（崩溃/断电留下的）。"""
+    import shutil
+    import time as _time
+
+    base = Path(__file__).parent / "browser_profiles" / "_temp"
+    if not base.exists():
+        return 0
+    cutoff = _time.time() - max_age_hours * 3600
+    removed = 0
+    for child in base.iterdir():
+        try:
+            if child.is_dir() and child.stat().st_mtime < cutoff:
+                shutil.rmtree(child, ignore_errors=True)
+                removed += 1
+        except Exception:
+            continue
+    if removed:
+        print(f"🧹 已清理 {removed} 个过期的临时登录目录")
+    return removed
+
+
 def _profile_dir(account_id: str, platform: str) -> str:
     """每个账号每个平台一份独立浏览器数据目录，避免多账号串号。"""
     base = Path(__file__).parent / "browser_profiles"
@@ -360,6 +382,7 @@ def login_account(account_id: str, platform: str):
 
 
 def main():
+    _cleanup_stale_temp()
     parser = argparse.ArgumentParser(description="本地常驻发布代理")
     parser.add_argument("--once", action="store_true", help="跑一轮队列后退出")
     parser.add_argument("--list", action="store_true", help="列出本地任务")

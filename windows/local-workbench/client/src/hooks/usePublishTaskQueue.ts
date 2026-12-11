@@ -70,6 +70,17 @@ export function useRetryPublishTask() {
   });
 }
 
+export function useCancelPublishTask() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.cancelTask(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['publish-task-queue'] });
+      void queryClient.invalidateQueries({ queryKey: ['publish-items'] });
+    },
+  });
+}
+
 export function useDeletePublishTask() {
   const queryClient = useQueryClient();
   return useMutation({

@@ -121,10 +121,36 @@ def execute_task(task: dict) -> dict:
     drill = bool(task.get("drill"))
     is_guest = bool(profile_dir and "_temp" in str(profile_dir))
 
+    guest_labels = {}
+    last_poll = {"at": 0.0}
+
     def on_qr_wait():
         print("   ⏳ 临时发布：等待扫码登录（最长 10 分钟）")
         _log(task, "等待扫码登录（临时发布，登录态不保留）")
         _report_cloud(task, "pending_qr")
+
+    def on_login(label: str):
+        if label:
+            guest_labels["label"] = label
+            print(f"   扫码账号：{label}")
+            _log(task, f"扫码账号：{label}")
+
+    def should_abort() -> bool:
+        """等待扫码期间每 5 秒查一次云端状态，用户取消就停。"""
+        cloud_id = task.get("cloud_id")
+        if not cloud_id:
+            return False
+        now = time.time()
+        if now - last_poll["at"] < 5:
+            return False
+        last_poll["at"] = now
+        data = CloudClient().get_task(cloud_id) or {}
+        status = str(data.get("status") or "")
+        reason = str(data.get("failureReason") or data.get("failure_reason") or "")
+        if status == "failed" and "取消" in reason:
+            print("   ⛔ 任务已被用户取消，停止扫码等待")
+            return True
+        return False
     print(f"\n=== 开始执行任务 {task['id']} [{platform}] drill={drill} ===")
     CURRENT["cloud_id"] = task.get("cloud_id")
     _log(task, f"开始执行 {platform}（演练={drill}）")
@@ -141,6 +167,8 @@ def execute_task(task: dict) -> dict:
                 profile_dir=profile_dir,
                 login_timeout=600 if is_guest else 300,
                 on_qr_wait=on_qr_wait if is_guest else None,
+                on_login=on_login if is_guest else None,
+                should_abort=should_abort if is_guest else None,
             )
         elif platform == "sph":
             sph.run(
@@ -152,6 +180,8 @@ def execute_task(task: dict) -> dict:
                 profile_dir=profile_dir,
                 login_timeout=600 if is_guest else 300,
                 on_qr_wait=on_qr_wait if is_guest else None,
+                on_login=on_login if is_guest else None,
+                should_abort=should_abort if is_guest else None,
             )
         else:
             raise ValueError(f"未知平台: {platform}")
@@ -160,7 +190,10 @@ def execute_task(task: dict) -> dict:
         # 设置了定时就回写 scheduled，让工作台显示「已设定时」而不是「已发布」
         final_status = "scheduled" if task.get("scheduled_at") else "success"
         _log(task, f"{platform} 执行完成，状态={final_status}")
-        _report_cloud(task, final_status, result={"workTitle": task.get("title") or ""})
+        result_payload = {"workTitle": task.get("title") or ""}
+        if guest_labels.get("label"):
+            result_payload["guestLabel"] = guest_labels["label"]
+        _report_cloud(task, final_status, result=result_payload)
         print(f"=== 任务 {task['id']} 执行成功 ===")
         return {"status": "success"}
 

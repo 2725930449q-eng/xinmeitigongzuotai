@@ -183,6 +183,11 @@ export class PublishTaskQueueController {
     return this.publishTaskQueueService.retry(id);
   }
 
+  @Post(':id/cancel')
+  async cancel(@Param('id') id: string) {
+    return this.publishTaskQueueService.cancel(id);
+  }
+
   @Delete(':id')
   async remove(@Param('id') id: string) {
     return this.publishTaskQueueService.remove(id);

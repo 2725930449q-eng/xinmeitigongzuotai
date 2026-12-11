@@ -137,7 +137,7 @@ def read_identity(page: Page) -> dict:
     return {"nickname": nickname["value"]}
 
 
-def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None):
+def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None, should_abort=None):
     """确保登录，没登录就停在该页等用户扫码（不再反复跳转刷新）。
 
     timeout_seconds: 等待上限，临时发布用 600 秒（10 分钟）
@@ -156,6 +156,8 @@ def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None):
     page.goto(MANAGE_URL, wait_until="domcontentloaded")
     loops = max(1, int(timeout_seconds) // 5)
     for i in range(loops):
+        if should_abort and should_abort():
+            raise RuntimeError("用户已取消")
         time.sleep(5)
         if _logged_in_now(page):
             print("✅ 登录成功")
@@ -742,7 +744,7 @@ def publish_now(page: Page, expected_title: str = ""):
     return False
 
 
-def run(video_path: str, title: str, description: str = "", tags: list = None, private: bool = True, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None):
+def run(video_path: str, title: str, description: str = "", tags: list = None, private: bool = True, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None, on_login=None, should_abort=None):
     """完整发布流程
     scheduled_at: 'YYYY-MM-DD HH:MM'，不传则立即发布
     drill: 演练模式，走完上传与表单填写但不点发布
@@ -750,7 +752,29 @@ def run(video_path: str, title: str, description: str = "", tags: list = None, p
     """
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
-        ensure_login(page, login_timeout, on_qr_wait)
+        ensure_login(page, login_timeout, on_qr_wait, should_abort)
+        if on_login:
+            # 临时发布：必须真的读到账号昵称才算登录成功。
+            # 平台登录页有时也带「内容管理」等字样，check_login 可能误判；
+            # 这里再等一轮，直到读到昵称或超时，避免对着登录页填表。
+            label = ""
+            waited = 0
+            while True:
+                try:
+                    identity = read_identity(page)
+                    label = str((identity or {}).get("nickname") or "").strip()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"   读取账号昵称失败: {exc}")
+                if label:
+                    break
+                if waited >= login_timeout:
+                    raise RuntimeError("登录未完成：没读到账号昵称，请重新扫码后再试")
+                if should_abort and should_abort():
+                    raise RuntimeError("用户已取消")
+                time.sleep(5)
+                waited += 5
+                print(f"   等待扫码确认... ({waited}/{login_timeout}s)")
+            on_login(label)
         upload_video(page, video_path)
         fill_title(page, title, description, tags)
         set_cover_default(page)

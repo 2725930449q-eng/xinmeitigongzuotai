@@ -208,7 +208,7 @@ def read_identity(page: Page) -> dict:
 
     return {"sph_id": sph_id, "nickname": nickname}
 
-def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None):
+def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None, should_abort=None):
     if check_login(page):
         print("✅ 视频号已登录")
         return
@@ -222,6 +222,8 @@ def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None):
     page.goto(PLATFORM_URL, wait_until="domcontentloaded")
     loops = max(1, int(timeout_seconds) // 3)
     for i in range(loops):
+        if should_abort and should_abort():
+            raise RuntimeError("用户已取消")
         time.sleep(3)
         if _logged_in_now(page):
             print("✅ 视频号登录成功")
@@ -1645,10 +1647,32 @@ def publish(page: Page):
     raise RuntimeError(f"视频号：未确认发表成功（当前 {current}）")
 
 
-def run(video_path: str, title: str = "", description: str = "", tags: list = None, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None):
+def run(video_path: str, title: str = "", description: str = "", tags: list = None, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None, on_login=None, should_abort=None):
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
-        ensure_login(page, login_timeout, on_qr_wait)
+        ensure_login(page, login_timeout, on_qr_wait, should_abort)
+        if on_login:
+            # 临时发布：必须真的读到账号昵称才算登录成功。
+            # 平台登录页有时也带「内容管理」等字样，check_login 可能误判；
+            # 这里再等一轮，直到读到昵称或超时，避免对着登录页填表。
+            label = ""
+            waited = 0
+            while True:
+                try:
+                    identity = read_identity(page)
+                    label = str((identity or {}).get("nickname") or "").strip()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"   读取账号昵称失败: {exc}")
+                if label:
+                    break
+                if waited >= login_timeout:
+                    raise RuntimeError("登录未完成：没读到账号昵称，请重新扫码后再试")
+                if should_abort and should_abort():
+                    raise RuntimeError("用户已取消")
+                time.sleep(5)
+                waited += 5
+                print(f"   等待扫码确认... ({waited}/{login_timeout}s)")
+            on_login(label)
         upload_video(page, video_path)
         set_cover(page)
         fill_description(page, title, tags)

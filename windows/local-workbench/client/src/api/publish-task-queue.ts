@@ -19,6 +19,7 @@ export interface TaskQueueListParams {
   status?: string;
   platform?: string;
   accountId?: string;
+  loginMode?: 'account' | 'guest';
 }
 
 export async function getTaskList(
@@ -133,6 +134,16 @@ export async function clearLoginSession(body: {
 export async function retryTask(id: string): Promise<PublishTaskQueueItem> {
   const res = await axiosForBackend.post(`/api/publish-task-queue/${id}/retry`);
   return res.data;
+}
+
+export async function cancelTask(id: string): Promise<PublishTaskQueueItem> {
+  try {
+    const res = await axiosForBackend.post(`/api/publish-task-queue/${id}/cancel`);
+    return res.data;
+  } catch (error) {
+    logger.error('取消发布任务失败', error);
+    throw error;
+  }
 }
 
 export async function removeTask(id: string): Promise<{ deleted: number }> {

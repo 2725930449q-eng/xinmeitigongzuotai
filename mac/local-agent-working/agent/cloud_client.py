@@ -66,6 +66,16 @@ class CloudClient:
         data = self._request("POST", f"{OPENAPI_PREFIX}/claim", body)
         return data.get("items", []) or []
 
+    def get_task(self, task_id: str) -> dict:
+        """查询云端任务当前状态（用于扫码等待时判断是否已被用户取消）。"""
+        if not task_id:
+            return {}
+        try:
+            data = self._request("GET", f"/api/publish-task-queue/{task_id}")
+            return data or {}
+        except Exception:
+            return {}
+
     def recover(self, stale_minutes: int = 3) -> int:
         """启动时把卡在 running 的任务放回队列，返回恢复条数。"""
         try:

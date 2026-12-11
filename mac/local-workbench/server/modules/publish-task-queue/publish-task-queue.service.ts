@@ -155,6 +155,7 @@ export class PublishTaskQueueService {
       );
     }
     if (query.accountId) conditions.push(eq(publishTaskQueue.accountId, query.accountId));
+    if (query.loginMode) conditions.push(eq(publishTaskQueue.loginMode, query.loginMode));
 
     const where = and(...conditions);
 
@@ -243,6 +244,32 @@ export class PublishTaskQueueService {
 
     const scheduledTime = toScheduledTime(dto.scheduledTime);
     const drill = dto.drill ?? false;
+
+    // 同一视频 + 同一标题在 30 分钟内重复提交时提醒，避免手滑发两条
+    if (!dto.force) {
+      const recent = await this.db
+        .select({
+          id: publishTaskQueue.id,
+          status: publishTaskQueue.status,
+          createdAt: publishTaskQueue.createdAt,
+        })
+        .from(publishTaskQueue)
+        .where(
+          and(
+            isNull(publishTaskQueue.parentId),
+            eq(publishTaskQueue.videoPath, dto.videoPath),
+            eq(publishTaskQueue.title, dto.title),
+            inArray(publishTaskQueue.status, ['pending', 'running', 'pending_qr', 'success', 'scheduled']),
+            sql`${publishTaskQueue.createdAt} > now() - interval '30 minutes'`,
+          ),
+        )
+        .limit(1);
+      if (recent.length > 0) {
+        throw new BadRequestException(
+          '同样的视频和标题刚刚已经创建过任务（30 分钟内），确认要再发一次吗？',
+        );
+      }
+    }
 
     // 临时扫码发布：不绑定账号，跳过登录态预检，由代理开浏览器现场扫码
     const guest = dto.mode === 'guest';
@@ -445,6 +472,10 @@ export class PublishTaskQueueService {
       patch.status = dto.status;
     }
     if (dto.result !== undefined) patch.result = dto.result;
+    const guestLabel = (dto.result as { guestLabel?: unknown } | undefined)?.guestLabel;
+    if (typeof guestLabel === 'string' && guestLabel.trim()) {
+      patch.guestLabel = guestLabel.trim().slice(0, 255);
+    }
     if (dto.failureReason !== undefined) patch.failureReason = dto.failureReason;
     patch.updatedAt = new Date();
     if (dto.status === 'running') {
@@ -471,6 +502,47 @@ export class PublishTaskQueueService {
     // 子任务进入终态后聚合主任务，全部成功时回写发布管理日历。
     const parentId = updated[0].parentId;
     if (parentId && dto.status && ['success', 'failed', 'pending_qr', 'scheduled', 'published'].includes(dto.status)) {
+      await this.syncParentAfterChild(parentId);
+    }
+
+    return this.getById(id);
+  }
+
+  /** 取消任务：执行中或待扫码时由用户主动停止。 */
+  async cancel(id: string): Promise<PublishTaskQueueItem> {
+    const rows = await this.db
+      .select({ id: publishTaskQueue.id, status: publishTaskQueue.status })
+      .from(publishTaskQueue)
+      .where(eq(publishTaskQueue.id, id))
+      .limit(1);
+    if (rows.length === 0) throw new NotFoundException('发布任务不存在');
+
+    const children = await this.db
+      .select({ id: publishTaskQueue.id, status: publishTaskQueue.status })
+      .from(publishTaskQueue)
+      .where(eq(publishTaskQueue.parentId, id));
+
+    const cancellable = ['pending', 'running', 'pending_qr'];
+    const targets = [rows[0], ...children].filter((row) =>
+      cancellable.includes(row.status),
+    );
+    if (targets.length === 0) {
+      throw new BadRequestException('任务已经结束，无法取消');
+    }
+
+    await this.db
+      .update(publishTaskQueue)
+      .set({
+        status: 'failed',
+        failureReason: '用户已取消',
+        finishedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(inArray(publishTaskQueue.id, targets.map((row) => row.id)));
+
+    // 取消后重新聚合一次父任务状态
+    const parentId = rows[0].id;
+    if (children.length > 0) {
       await this.syncParentAfterChild(parentId);
     }
 
@@ -937,10 +1009,32 @@ export class PublishTaskQueueService {
       parentStatus = children.some((c) => c.status === 'scheduled') ? 'scheduled' : 'success';
     } else if (finished) parentStatus = 'failed';
 
+    // 父任务不执行，失败原因取子任务的，避免列表里「失败原因」为空
+    let parentReason: string | null = null;
+    if (parentStatus === 'failed') {
+      const rows = await this.db
+        .select({ reason: publishTaskQueue.failureReason })
+        .from(publishTaskQueue)
+        .where(eq(publishTaskQueue.parentId, parentId));
+      const reasons = rows
+        .map((row) => (row.reason ?? '').trim())
+        .filter(Boolean);
+      parentReason = reasons.slice(0, 2).join('；').slice(0, 300) || '发布失败';
+    }
+
+    // 临时发布：把子任务扫码读到的昵称回填到父任务，列表显示「临时发布 · 昵称」
+    const labelRows = await this.db
+      .select({ guestLabel: publishTaskQueue.guestLabel })
+      .from(publishTaskQueue)
+      .where(eq(publishTaskQueue.parentId, parentId));
+    const guestLabel = labelRows.map((row) => row.guestLabel).find(Boolean) ?? null;
+
     await this.db
       .update(publishTaskQueue)
       .set({
         status: parentStatus,
+        failureReason: parentReason,
+        guestLabel,
         finishedAt: finished || failed ? new Date() : null,
         updatedAt: new Date(),
       })
