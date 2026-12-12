@@ -176,22 +176,22 @@ const TopicsPage: React.FC = () => {
         accountId: accountId || undefined,
         status: (isLibraryPage ? status || 'approved' : status || 'pending') || undefined,
         keyword: keyword || undefined,
-        pageSize: 100,
+        pageSize: 500,
       }),
   });
 
   const { data: contentPlansData } = useQuery({
     queryKey: ['content-plans'],
-    queryFn: () => contentPlansApi.getList({ pageSize: 100 }),
+    queryFn: () => contentPlansApi.getList({ pageSize: 500 }),
   });
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts'],
-    queryFn: () => accountsApi.getList({ pageSize: 100 }),
+    queryFn: () => accountsApi.getList({ pageSize: 500 }),
   });
   const { data: clientsData } = useQuery({
     queryKey: ['clients'],
-    queryFn: () => clientsApi.getList({ pageSize: 100 }),
+    queryFn: () => clientsApi.getList({ pageSize: 500 }),
   });
 
   const contentPlans: ContentPlan[] = contentPlansData?.items ?? [];

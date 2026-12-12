@@ -27,6 +27,7 @@ import {
   TableRow,
 } from '@client/src/components/ui/table';
 import * as api from '@client/src/api/publish-task-queue';
+import { showConfirm } from '@client/src/lib/local-ui';
 import type { LoginMatrixItem } from '@client/src/api/publish-task-queue';
 
 const PLATFORMS = [
@@ -223,14 +224,10 @@ const LoginStatusPage = () => {
                                   size="sm"
                                   className="h-7 px-2 text-xs text-muted-foreground"
                                   disabled={clearMutation.isPending}
-                                  onClick={() => {
-                                    if (
-                                      !window.confirm(
-                                        `确定清除「${row.accountName}」的${p.label}登录状态吗？清除后需要重新扫码。`,
-                                      )
-                                    ) {
-                                      return;
-                                    }
+                                  onClick={async () => {
+                                    if (!(await showConfirm(`确定清除「${row.accountName}」的${p.label}登录状态吗？清除后需要重新扫码。`))) {
+                                    return;
+                                  }
                                     clearMutation.mutate({
                                       accountId: row.accountId,
                                       platform: p.key,

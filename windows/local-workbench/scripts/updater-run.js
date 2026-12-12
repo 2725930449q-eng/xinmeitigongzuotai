@@ -81,8 +81,8 @@ function backupDatabase() {
     log(`数据库已备份：${file}`);
     return file;
   } catch (error) {
-    log(`数据库备份失败（继续升级）：${error.message}`);
-    return '';
+    // 审计 A-10：备份失败必须中止升级，否则迁移出问题无法回退
+    throw new Error(`数据库备份失败，已中止升级：${error.message}`);
   }
 }
 
@@ -94,7 +94,7 @@ function main() {
   log(`升级前 commit：${beforeCommit}，目标：${targetTag}`);
   writeState({ lastUpgradeResult: '进行中', message: `正在升级到 ${targetTag}` });
 
-  backupDatabase();
+  const backupFile = backupDatabase();
 
   try {
     run('git', ['fetch', '--tags', '--prune'], { cwd: repoRoot });
@@ -134,6 +134,18 @@ function main() {
       log('已回滚代码到升级前版本');
     } catch (rollbackError) {
       log(`回滚失败：${rollbackError.message}`);
+    }
+    // 审计 A-10：迁移可能已经动过表结构，用升级前备份恢复数据库
+    if (backupFile && fs.existsSync(backupFile)) {
+      try {
+        const psql = process.env.PSQL_PATH || 'psql';
+        run(psql, ['-v', 'ON_ERROR_STOP=1', '-f', backupFile, process.env.DATABASE_URL || ''], {
+          timeout: 10 * 60 * 1000,
+        });
+        log(`数据库已回滚到备份：${backupFile}`);
+      } catch (dbError) {
+        log(`数据库回滚失败（请人工用 ${backupFile} 恢复）：${dbError.message}`);
+      }
     }
     fs.rmSync(flagPath, { force: true });
     writeState({ lastUpgradeResult: `失败：${reason}`, message: reason });

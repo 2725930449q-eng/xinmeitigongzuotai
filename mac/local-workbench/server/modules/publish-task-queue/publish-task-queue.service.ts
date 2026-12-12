@@ -14,7 +14,7 @@ import { and, asc, count, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle
 import { rm } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { sep, resolve } from 'node:path';
 import type {
   AccountLoginStatus as AccountLoginStatusType,
   AccountLoginStatusListResponse,
@@ -368,7 +368,7 @@ export class PublishTaskQueueService {
    * 崩溃自愈：把长时间停留在 running 的任务放回 pending，让代理能重新领取。
    * 只用于代理启动阶段，避免正在执行的任务被误重置。
    */
-  async recoverStale(staleMinutes = 3): Promise<{ recovered: number; ids: string[] }> {
+  async recoverStale(staleMinutes = 2): Promise<{ recovered: number; ids: string[] }> {
     const threshold = new Date(Date.now() - staleMinutes * 60 * 1000);
     const rows = await this.db
       .select({ id: publishTaskQueue.id })
@@ -404,6 +404,8 @@ export class PublishTaskQueueService {
         UPDATE publish_task_queue
         SET
           status = 'running',
+          started_at = COALESCE(started_at, CURRENT_TIMESTAMP),
+          attempts = attempts + 1,
           _updated_at = CURRENT_TIMESTAMP
         WHERE id IN (
           SELECT id
@@ -469,6 +471,25 @@ export class PublishTaskQueueService {
       if (!TASK_QUEUE_STATUSES.includes(dto.status as (typeof TASK_QUEUE_STATUSES)[number])) {
         throw new BadRequestException('无效的任务状态');
       }
+      // 审计 A-5：只允许代理上报合法跃迁，避免已取消任务被回写成成功
+      const currentRows = await this.db
+        .select({ status: publishTaskQueue.status })
+        .from(publishTaskQueue)
+        .where(eq(publishTaskQueue.id, id))
+        .limit(1);
+      const current = currentRows[0]?.status;
+      const allowed: Record<string, string[]> = {
+        pending: ['running', 'failed'],
+        running: ['success', 'failed', 'pending', 'pending_qr', 'scheduled', 'published'],
+        pending_qr: ['running', 'failed', 'pending', 'success', 'scheduled'],
+        failed: ['pending', 'running'],
+        success: ['pending'],
+        scheduled: ['pending', 'success'],
+        published: ['pending'],
+      };
+      if (current && current !== dto.status && !(allowed[current] ?? []).includes(dto.status)) {
+        throw new BadRequestException(`任务状态不允许从 ${current} 变为 ${dto.status}`);
+      }
       patch.status = dto.status;
     }
     if (dto.result !== undefined) patch.result = dto.result;
@@ -530,15 +551,18 @@ export class PublishTaskQueueService {
       throw new BadRequestException('任务已经结束，无法取消');
     }
 
-    await this.db
-      .update(publishTaskQueue)
-      .set({
-        status: 'failed',
-        failureReason: '用户已取消',
-        finishedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(inArray(publishTaskQueue.id, targets.map((row) => row.id)));
+    // 审计 A-5：取消可能同时涉及父任务和多个子任务，必须原子更新
+    await this.db.transaction(async (tx) => {
+      await tx
+        .update(publishTaskQueue)
+        .set({
+          status: 'failed',
+          failureReason: '用户已取消',
+          finishedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(inArray(publishTaskQueue.id, targets.map((row) => row.id)));
+    });
 
     // 取消后重新聚合一次父任务状态
     const parentId = rows[0].id;
@@ -578,23 +602,25 @@ export class PublishTaskQueueService {
       if (toRetry.length === 0) {
         throw new BadRequestException('没有失败的平台需要重试');
       }
-      await this.db
-        .update(publishTaskQueue)
-        .set({
-          status: 'pending',
-          failureReason: null,
-          result: {},
-          startedAt: null,
-          finishedAt: null,
-          updatedAt: new Date(),
-        })
-        .where(inArray(publishTaskQueue.id, toRetry.map((c) => c.id)));
+      // 审计 A-5：子任务与父任务的重置必须原子，避免出现「父 pending、子 failed」的中间态
+      await this.db.transaction(async (tx) => {
+        await tx
+          .update(publishTaskQueue)
+          .set({
+            status: 'pending',
+            failureReason: null,
+            result: {},
+            startedAt: null,
+            finishedAt: null,
+            updatedAt: new Date(),
+          })
+          .where(inArray(publishTaskQueue.id, toRetry.map((c) => c.id)));
 
-      // 主任务回到待执行，等子任务跑完再重新聚合
-      await this.db
-        .update(publishTaskQueue)
-        .set({ status: 'pending', failureReason: null, updatedAt: new Date() })
-        .where(eq(publishTaskQueue.id, id));
+        await tx
+          .update(publishTaskQueue)
+          .set({ status: 'pending', failureReason: null, updatedAt: new Date() })
+          .where(eq(publishTaskQueue.id, id));
+      });
 
       return this.getById(id);
     }
@@ -651,11 +677,14 @@ export class PublishTaskQueueService {
 
     const ids = [id, ...childRows.map((row) => row.id)];
 
-    await this.db.delete(publishTaskLogs).where(inArray(publishTaskLogs.taskId, ids));
-    if (childRows.length > 0) {
-      await this.db.delete(publishTaskQueue).where(eq(publishTaskQueue.parentId, id));
-    }
-    await this.db.delete(publishTaskQueue).where(eq(publishTaskQueue.id, id));
+    // 审计 A-5：日志和任务必须一起删，避免删一半留下孤儿数据
+    await this.db.transaction(async (tx) => {
+      await tx.delete(publishTaskLogs).where(inArray(publishTaskLogs.taskId, ids));
+      if (childRows.length > 0) {
+        await tx.delete(publishTaskQueue).where(eq(publishTaskQueue.parentId, id));
+      }
+      await tx.delete(publishTaskQueue).where(eq(publishTaskQueue.id, id));
+    });
 
     return { deleted: ids.length };
   }
@@ -735,23 +764,36 @@ export class PublishTaskQueueService {
    * 并把状态重置为 unknown。用于扫码扫错账号后重新登录。
    */
   async clearLoginSession(accountId: string, platform: string): Promise<{ cleared: boolean }> {
-    // 注意：不能直接用 process.cwd()——通过联接目录启动时它会指向链接路径，
-    // 往上找 ../local-agent-working 会算到错误位置，删目录会静默失败。
-    const base = realProjectRoot();
-    const root = resolve(base, '..', 'local-agent-working', 'browser_profiles', accountId, platform);
+    // 只接受合法 uuid 与平台枚举，任何越界输入直接 400（防路径穿越 / 命令注入）
+    const accountPattern = /^[0-9a-fA-F-]{8,64}$/;
+    if (!accountPattern.test(accountId)) {
+      throw new BadRequestException('账号 ID 不合法');
+    }
+    if (!['douyin', 'shipinhao'].includes(platform)) {
+      throw new BadRequestException('平台参数不合法');
+    }
 
-    // Chrome 退出时会把内存中的 cookie 写回配置目录，
-    // 所以必须先杀掉占用该目录的进程，再删除，否则删了也会被重建。
+    const base = realProjectRoot();
+    const profilesRoot = resolve(base, '..', 'local-agent-working', 'browser_profiles');
+    const root = resolve(profilesRoot, accountId, platform);
+    // 断言删除目标一定在 browser_profiles 之内（防御 symlink / .. 拼接）
+    if (!root.startsWith(profilesRoot + sep)) {
+      throw new BadRequestException('登录目录不合法');
+    }
+
+    // Chrome 退出时会把内存中的 cookie 写回配置目录，必须先杀掉占用该目录的进程再删除。
+    // 注意：路径作为 argv 参数传入，不拼进 PowerShell 字符串，避免单引号注入。
     try {
-      spawnSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${root.replace(/\\/g, '\\\\')}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
-        ],
-        { windowsHide: true, timeout: 15000 },
-      );
+      if (process.platform === 'win32') {
+        const script =
+          'Get-CimInstance Win32_Process | Where-Object { $args[0] -and $_.CommandLine -like ("*" + $args[0] + "*") } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
+        spawnSync('powershell.exe', ['-NoProfile', '-Command', script, root], {
+          windowsHide: true,
+          timeout: 15000,
+        });
+      } else {
+        spawnSync('pkill', ['-f', root], { timeout: 15000 });
+      }
     } catch {
       // 杀进程失败不阻断后续删除尝试
     }

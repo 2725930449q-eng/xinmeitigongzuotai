@@ -118,6 +118,7 @@ export default function RadarPage() {
   const {
     data: items = [],
     isFetching,
+    isError,
     refetch,
     dataUpdatedAt,
   } = useQuery({
@@ -174,6 +175,12 @@ export default function RadarPage() {
           刷新
         </Button>
       </div>
+
+      {isError && (
+        <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+          热点数据加载失败，请确认本地服务与采集接口正常后点右上角「刷新」重试。
+        </div>
+      )}
 
       <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[

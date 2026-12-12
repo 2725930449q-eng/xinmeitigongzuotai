@@ -471,14 +471,14 @@ const PublishForm: React.FC<PublishFormProps> = ({
   submitting,
 }) => {
   const { data: scriptsData } = useQuery({
-    queryKey: ['scripts', { pageSize: 100 }],
-    queryFn: () => scriptsApi.getList({ pageSize: 100 }),
+    queryKey: ['scripts', { pageSize: 500 }],
+    queryFn: () => scriptsApi.getList({ pageSize: 500 }),
     enabled: open,
   });
 
   const { data: accountsData } = useQuery({
-    queryKey: ['accounts', { pageSize: 100 }],
-    queryFn: () => accounts.getList({ pageSize: 100 }),
+    queryKey: ['accounts', { pageSize: 500 }],
+    queryFn: () => accounts.getList({ pageSize: 500 }),
     enabled: open,
   });
 
@@ -785,7 +785,7 @@ const PublishPage: React.FC = () => {
     queryKey: ['publish', { accountFilter, platformFilter, statusFilter }],
     queryFn: () =>
       publish.getList({
-        pageSize: 100,
+        pageSize: 500,
         accountId: accountFilter || undefined,
         platform: platformFilter || undefined,
         status: statusFilter || undefined,

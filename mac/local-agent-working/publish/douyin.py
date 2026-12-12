@@ -746,14 +746,14 @@ def publish_now(page: Page, expected_title: str = ""):
         except Exception as e:
             print(f"⚠️ 查询管理页失败: {e}")
 
-    # 点过发布按钮、页面也已跳到管理页 —— 视为已提交。
-    # 无法确认时不能判失败，否则重试会重复发布（规格 4.3）。
+    # 审计 A-3：无法在作品列表里核对到标题，就不能上报成功。
+    # 返回 None 表示「结果未确认」，由 run() 转成待人工核对，绝不自动重试（避免重复发布）。
     if "/content/manage" in current_url:
-        print("⚠️ 未能逐一核对标题，但已跳转管理页，按「已提交」处理")
-        return True
+        print("⚠️ 已跳转管理页但未核对到新作品标题，结果未确认，需人工核对")
+        return None
 
     print(f"⚠️ 发布结果无法确认，当前地址: {current_url}")
-    return False
+    return None
 
 
 def run(video_path: str, title: str, description: str = "", tags: list = None, private: bool = True, scheduled_at: str = None, drill: bool = False, profile_dir: str = None, login_timeout: int = 300, on_qr_wait=None, on_login=None, should_abort=None):
@@ -817,7 +817,12 @@ def run(video_path: str, title: str, description: str = "", tags: list = None, p
             return
         published = publish_now(page, expected_title=title)
 
-        print("\n✅ 全流程完成" if published else "\n⚠️ 发布结果未确认，请人工核对")
+        if published is not True:
+            # 未确认时按失败上报（带明确原因），避免日历被标成已发布；不自动重试
+            raise RuntimeError(
+                "抖音发布结果未确认：管理页未核对到新作品标题，请人工核对，避免重复发布"
+            )
+        print("\n✅ 全流程完成")
         print("   15秒后自动关闭浏览器...")
         time.sleep(15)
     finally:

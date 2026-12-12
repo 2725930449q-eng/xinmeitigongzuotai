@@ -11,7 +11,7 @@ export class LocalAgentGuard implements CanActivate {
       catch { return false; }
     };
     const origin = req.headers.origin;
-    const localOrigin = !origin || ['http://127.0.0.1:8080', 'http://localhost:8080', 'http://127.0.0.1:3000', 'http://localhost:3000'].includes(origin);
+    const localOrigin = !origin || isLocalHost(origin);
     // 需要请求体的方法只接受 JSON / multipart；DELETE 没有请求体，不校验类型。
     // 另有一些 POST 本身不需要参数（如重试），此时内容长度为 0，也放行。
     const bodyMethod = ['POST', 'PUT', 'PATCH'].includes(req.method);

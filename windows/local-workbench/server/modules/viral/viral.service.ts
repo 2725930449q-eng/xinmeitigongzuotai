@@ -1,3 +1,4 @@
+import { path as ffmpegBinaryPath } from '@ffmpeg-installer/ffmpeg';
 import {
   BadRequestException,
   Inject,
@@ -62,9 +63,8 @@ export class ViralService {
   }
 
   private ffmpegPath(): string {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const installer = require('@ffmpeg-installer/ffmpeg') as { path: string };
-    return installer.path;
+    // eslint-disable-next-line import/no-extraneous-dependencies
+    return ffmpegBinaryPath;
   }
 
   // ==================== 创建 ====================

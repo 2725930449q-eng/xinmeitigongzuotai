@@ -215,7 +215,7 @@ const TaskQueuePage = () => {
     queryKey: ['publish-approved-scripts', formAccountId],
     queryFn: () =>
       scriptsApi.getList({
-        pageSize: 100,
+        pageSize: 500,
         status: 'approved',
         accountId: formAccountId || undefined,
       }),

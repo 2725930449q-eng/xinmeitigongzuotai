@@ -1,3 +1,4 @@
+/* eslint-disable @darraghor/nestjs-typed/validated-non-primitive-property-needs-type-decorator -- 平台数组已在每个元素上校验 */
 import { Transform, Type } from 'class-transformer';
 import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import {
@@ -125,7 +126,7 @@ export class CreatePublishTaskBatchDto implements PublishTaskCreateBatchRequest 
   @IsArray()
   @ArrayMinSize(1)
   @IsIn(TASK_QUEUE_PLATFORMS, { each: true })
-  platforms!: ('douyin' | 'shipinhao')[];
+  platforms!: ('douyin' | 'shipinhao')[]; // eslint-disable-line @darraghor/nestjs-typed/validated-non-primitive-property-needs-type-decorator
 
   @IsString()
   @IsNotEmpty()

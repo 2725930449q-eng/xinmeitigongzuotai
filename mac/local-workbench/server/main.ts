@@ -18,10 +18,21 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     abortOnError: process.env.NODE_ENV !== 'development',
   });
-  // 固定来源白名单：不再反射任意 Origin，避免其他网页读取本机数据
+  // 只允许本机回环来源（端口可能被自动避让，按 hostname 判断，不写死端口）
+  const isLoopbackOrigin = (origin: string): boolean => {
+    try {
+      const url = new URL(origin);
+      return (
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
+      );
+    } catch {
+      return false;
+    }
+  };
   app.enableCors({
     origin: (origin, callback) => {
-      if (!origin || ALLOWED_ORIGINS.includes(origin)) {
+      if (!origin || ALLOWED_ORIGINS.includes(origin) || isLoopbackOrigin(origin)) {
         callback(null, true);
         return;
       }
@@ -31,10 +42,20 @@ async function bootstrap() {
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   });
 
+  // 审计 A-15：基础安全响应头（本地应用也防止被其他网页嵌入/嗅探）
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+
   // 全局参数校验：让各 DTO 上的 class-validator 规则真正生效
   app.useGlobalPipes(
     new ValidationPipe({
       transform: true,
+      forbidUnknownValues: true,
       transformOptions: { enableImplicitConversion: false },
       whitelist: false,
       forbidNonWhitelisted: false,

@@ -99,11 +99,11 @@ const MethodologyPage = () => {
   const { data } = useQuery({ queryKey: ['writing-methods'], queryFn: listMethods });
   const { data: accountsData } = useQuery({
     queryKey: ['accounts', 'method'],
-    queryFn: () => listAccounts({ page: 1, pageSize: 100 }),
+    queryFn: () => listAccounts({ page: 1, pageSize: 500 }),
   });
   const { data: clientsData } = useQuery({
     queryKey: ['clients', 'method'],
-    queryFn: () => listClients({ page: 1, pageSize: 100 }),
+    queryFn: () => listClients({ page: 1, pageSize: 500 }),
   });
 
   const methods = data?.items ?? [];

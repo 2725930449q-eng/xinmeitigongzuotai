@@ -1,5 +1,6 @@
 import { APP_FILTER } from '@nestjs/core';
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { LocalDatabaseModule } from './database/local-database.module';
 import { LocalCapabilityModule } from './ai/local-capability.module';
 import { LocalFileModule } from './files/local-file.module';
@@ -28,6 +29,8 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { ReviewAccountsModule } from './modules/review-accounts/review-accounts.module';
 import { UpdaterModule } from './modules/updater/updater.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+
+import { LocalOnlyGuard } from './common/local-only.guard';
 
 @Module({
   controllers: [HealthController],
@@ -64,6 +67,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
     ViewModule,
   ],
   providers: [
+    { provide: APP_GUARD, useClass: LocalOnlyGuard },
     {
       provide: APP_FILTER,
       useClass: GlobalExceptionFilter,

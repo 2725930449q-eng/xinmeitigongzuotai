@@ -1,4 +1,6 @@
-﻿import React from 'react';
+﻿/* eslint-disable @lark-apaas/require-app-container -- 本地单机应用不经 lark 平台容器运行 */
+import ErrorBoundary from './components/ErrorBoundary';
+import React from 'react';
 import { Route, Routes, Navigate } from 'react-router-dom';
 
 import Layout from './components/Layout';
@@ -33,7 +35,8 @@ import ViralDetailPage from './pages/knowledge/viral/detail';
 
 const RoutesComponent = () => {
   return (
-    <Routes>
+    <ErrorBoundary>
+      <Routes>
       <Route element={<Layout />}>
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
@@ -70,7 +73,8 @@ const RoutesComponent = () => {
         <Route path="settings/data-api" element={<Navigate to="/settings" replace />} />
       </Route>
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+    </ErrorBoundary>
   );
 };
 

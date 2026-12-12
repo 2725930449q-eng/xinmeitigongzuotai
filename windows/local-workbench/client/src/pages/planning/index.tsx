@@ -126,7 +126,7 @@ const PlanningPage: React.FC = () => {
     queryFn: () =>
       planningDocsApi.getList({
         page: 1,
-        pageSize: 100,
+        pageSize: 500,
         planId: planFilter || undefined,
         status: statusFilter || undefined,
       }),
@@ -135,19 +135,19 @@ const PlanningPage: React.FC = () => {
   // ===== Query: 方案列表（用于筛选下拉 + 三步弹窗第三步） =====
   const { data: plansData } = useQuery({
     queryKey: ['plans-all-for-planning'],
-    queryFn: () => plansApi.getList({ page: 1, pageSize: 100 }),
+    queryFn: () => plansApi.getList({ page: 1, pageSize: 500 }),
   });
 
   // ===== Query: 账号列表 =====
   const { data: accountsData } = useQuery({
     queryKey: ['accounts-all-for-planning'],
-    queryFn: () => accountsApi.getList({ page: 1, pageSize: 100 }),
+    queryFn: () => accountsApi.getList({ page: 1, pageSize: 500 }),
   });
 
   // ===== Query: 客户列表 =====
   const { data: clientsData } = useQuery({
     queryKey: ['clients-all-for-planning'],
-    queryFn: () => clientsApi.getList({ page: 1, pageSize: 100 }),
+    queryFn: () => clientsApi.getList({ page: 1, pageSize: 500 }),
   });
 
   const planOptions = plansData?.items ?? [];

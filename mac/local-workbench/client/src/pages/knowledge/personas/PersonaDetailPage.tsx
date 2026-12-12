@@ -113,7 +113,7 @@ const PersonaDetailPage = () => {
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts', 'persona-bind'],
-    queryFn: () => listAccounts({ page: 1, pageSize: 100 }),
+    queryFn: () => listAccounts({ page: 1, pageSize: 500 }),
     enabled: bindOpen,
   });
 

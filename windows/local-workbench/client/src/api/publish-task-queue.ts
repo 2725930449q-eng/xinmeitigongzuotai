@@ -208,7 +208,7 @@ export async function getAccountsSimple(): Promise<Account[]> {
   try {
     const res = await axiosForBackend.get<AccountListResponse>(
       '/api/accounts',
-      { params: { pageSize: 100 } },
+      { params: { pageSize: 500 } },
     );
     return res.data.items;
   } catch (error) {

@@ -4,6 +4,7 @@
 """
 import json
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -67,10 +68,14 @@ def _is_login_error(err: str) -> bool:
 
 
 def _is_transient_error(err: str) -> bool:
-    """浏览器被关闭、网络抖动、超时这类可自愈的问题。"""
+    """浏览器被意外关闭、网络断开这类可自愈的问题。
+
+    审计 A-6：超时（Timeout/TimeoutError）不再自动重排——超时可能发生在
+    「已点发布」之后，自动重试会造成重复发布；改为失败待人工核对。
+    """
     keys = (
         "TargetClosedError", "TargetClosed", "ERR_NAME_NOT_RESOLVED", "ERR_CONNECTION",
-        "TimeoutError", "Timeout", "net::", "ConnectionReset", "browser has been closed",
+        "net::", "ConnectionReset", "browser has been closed",
         "浏览器已被关闭", "连接已断开",
     )
     return any(k in err for k in keys)
@@ -82,15 +87,28 @@ def _log(task: dict, message: str, level: str = "info"):
 
 
 def _report_cloud(task: dict, status: str, result: dict = None, failure_reason: str = None):
-    """云端任务结果回写；本地手动任务无 cloud_id 则跳过。回写失败不影响本地终态。"""
+    """云端任务结果回写；本地手动任务无 cloud_id 则跳过。
+
+    审计 A-6：回写失败不能只打一行日志——网络抖动时云端会显示旧状态。
+    这里最多重试 3 次（1s/3s/6s），仍失败时用醒目的错误日志记录。
+    """
     cloud_id = task.get("cloud_id")
     if not cloud_id:
         return
-    try:
-        CloudClient().report_result(cloud_id, status, result=result, failure_reason=failure_reason)
-        print(f"   ✅ 云端结果已回写: {status}")
-    except Exception as e:
-        print(f"   ⚠️ 云端回写失败: {e}")
+    delays = (0, 1, 3, 6)
+    last_error = None
+    for delay in delays:
+        if delay:
+            time.sleep(delay)
+        try:
+            CloudClient().report_result(
+                cloud_id, status, result=result, failure_reason=failure_reason
+            )
+            print(f"   ✅ 云端结果已回写: {status}")
+            return
+        except Exception as e:  # noqa: BLE001
+            last_error = e
+    print(f"   ❌ 云端回写最终失败（{status}）: {last_error}；本地状态已写入，请人工核对云端")
 
 
 def _cleanup_temp_profile(profile_dir: str) -> None:
@@ -154,6 +172,19 @@ def execute_task(task: dict) -> dict:
     print(f"\n=== 开始执行任务 {task['id']} [{platform}] drill={drill} ===")
     CURRENT["cloud_id"] = task.get("cloud_id")
     _log(task, f"开始执行 {platform}（演练={drill}）")
+
+    # 审计 A-1：执行期间每 30 秒刷新一次任务行，避免被 recover 误判为卡死而重复发布
+    stop_heartbeat = threading.Event()
+
+    def heartbeat() -> None:
+        while not stop_heartbeat.wait(30):
+            try:
+                _report_cloud(task, "running")
+            except Exception:
+                pass
+
+    heartbeat_thread = threading.Thread(target=heartbeat, daemon=True)
+    heartbeat_thread.start()
     try:
         if platform == "douyin":
             douyin.run(
@@ -220,6 +251,7 @@ def execute_task(task: dict) -> dict:
         print(f"=== 任务 {task['id']} 失败 ({'待扫码' if waiting else '失败'}) ===")
         return {"status": "failed", "error": err, "waiting_login": waiting}
     finally:
+        stop_heartbeat.set()
         # 临时发布：删掉一次性浏览器目录，登录态不保留
         if is_guest:
             _cleanup_temp_profile(profile_dir)

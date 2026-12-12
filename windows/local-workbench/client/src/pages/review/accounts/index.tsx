@@ -63,7 +63,7 @@ const AccountsPage = () => {
 
   const { data: clientData } = useQuery({
     queryKey: ['review-client-options'],
-    queryFn: () => getClients({ page: 1, pageSize: 100 }),
+    queryFn: () => getClients({ page: 1, pageSize: 500 }),
   });
 
   const { data: accountData } = useQuery({

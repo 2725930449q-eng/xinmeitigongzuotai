@@ -1,3 +1,4 @@
+import { TosClient } from '@volcengine/tos-sdk';
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { AiSettingsService } from './ai-settings.service';
@@ -177,14 +178,6 @@ export class LocalCapabilityService {
     segments: { speaker: string; startMs: number; endMs: number; text: string }[];
     speakers: { speaker: string; durationMs: number; count: number }[];
   }> {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { TosClient } = require('@volcengine/tos-sdk') as {
-      TosClient: new (options: Record<string, unknown>) => {
-        putObject: (args: Record<string, unknown>) => Promise<{ statusCode: number }>;
-        getPreSignedUrl: (args: Record<string, unknown>) => string;
-        deleteObject: (args: Record<string, unknown>) => Promise<unknown>;
-      };
-    };
 
     const tos = new TosClient({
       accessKeyId: config.tos.accessKeyId,
@@ -594,7 +587,10 @@ export class LocalCapabilityService {
       if (fixed !== null) return fixed;
     }
 
-    this.logger.error(`结构化解析失败，原始返回前 600 字：${content.slice(0, 600)}`);
+    // 审计 A-12：AI 返回内容可能包含用户资料，日志只记录长度和摘要，不落原文
+    this.logger.error(
+      `结构化解析失败：返回长度 ${content.length}，摘要 ${content.slice(0, 40).replace(/[\r\n]+/g, ' ')}…`,
+    );
     throw new Error('AI 返回的结构化内容不是合法 JSON，本次结构化结果未采用，请重试。');
   }
 }

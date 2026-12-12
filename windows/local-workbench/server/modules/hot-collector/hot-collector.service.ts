@@ -152,17 +152,8 @@ export class HotCollectorService {
         continue;
       }
       const publishedAt = item.publishedAt ? new Date(item.publishedAt) : null;
-      const existed = await this.db
-        .select({ id: hotItems.id })
-        .from(hotItems)
-        .where(
-          and(
-            eq(hotItems.platform, platform),
-            eq(hotItems.externalId, String(item.externalId).slice(0, 200)),
-          ),
-        )
-        .limit(1);
-      await this.db
+      // 审计 A-8：用 upsert 的 xmax 判断新增/更新，避免「先查再写」的计数竞态
+      const upserted = await this.db
         .insert(hotItems)
         .values({
           platform,
@@ -179,7 +170,7 @@ export class HotCollectorService {
           tags: item.tags || [],
             itemKind: normalizeItemKind(item.itemKind),
             topicStats: item.topicStats ?? null,
-          raw: item.raw || {},
+            raw: item.raw || {},
         })
         .onConflictDoUpdate({
           target: [hotItems.platform, hotItems.externalId],
@@ -198,10 +189,12 @@ export class HotCollectorService {
             topicStats: item.topicStats ?? null,
             raw: item.raw || {},
           },
-        });
+        })
+        // 审计 A-8：xmax = 0 表示本次是插入，否则是更新，计数不再依赖先查后写
+        .returning({ id: hotItems.id, isInsert: sql<boolean>`(xmax = 0)` });
       accepted += 1;
-      if (existed.length > 0) updated += 1;
-      else inserted += 1;
+      if (upserted.length > 0 && upserted[0].isInsert) inserted += 1;
+      else updated += 1;
     }
 
     await this.db
@@ -457,6 +450,16 @@ export class HotCollectorService {
   }
 
   async listHot(query: { platform?: string; date?: string; days?: number; limit?: number }) {
+    // 审计 A-8：入参严格校验，避免 NaN/非法日期进 SQL
+    if (query.date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(query.date)) {
+      throw new BadRequestException('date 必须是 YYYY-MM-DD');
+    }
+    if (query.days !== undefined && (!Number.isFinite(query.days) || query.days < 1 || query.days > 365)) {
+      throw new BadRequestException('days 取值 1-365');
+    }
+    if (query.limit !== undefined && (!Number.isFinite(query.limit) || query.limit < 1)) {
+      throw new BadRequestException('limit 必须是正数');
+    }
     const conditions = [];
     if (query.platform) conditions.push(eq(hotItems.platform, this.platform(query.platform)));
     if (query.date) {
@@ -480,7 +483,16 @@ export class HotCollectorService {
       ? await this.db
           .select()
           .from(hotItemMetrics)
-          .where(inArray(hotItemMetrics.externalId, rows.map((row) => row.externalId)))
+          .where(
+            and(
+              inArray(hotItemMetrics.externalId, rows.map((row) => row.externalId)),
+              // 审计 A-8：按平台集合过滤，避免不同平台同 externalId 串指标
+              inArray(
+                hotItemMetrics.platform,
+                Array.from(new Set(rows.map((row) => row.platform))),
+              ),
+            ),
+          )
       : [];
     const latest = new Map<string, (typeof metrics)[number]>();
     for (const metric of metrics) {
@@ -517,7 +529,13 @@ export class HotCollectorService {
   }
 
   async stats(date?: string) {
-    const day = date || new Date().toISOString().slice(0, 10);
+    if (date !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new BadRequestException('date 必须是 YYYY-MM-DD');
+    }
+    // 审计 A-8：默认日期按北京时间（+08:00），不能用 UTC 的 toISOString
+    const day =
+      date ||
+      new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const from = new Date(`${day}T00:00:00+08:00`);
     const to = new Date(from.getTime() + 24 * 60 * 60 * 1000);
     const rows = await this.db
