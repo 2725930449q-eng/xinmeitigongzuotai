@@ -145,17 +145,17 @@ const ScriptRecordsPage: React.FC = () => {
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts-select'],
-    queryFn: () => accountsApi.getList({ pageSize: 500 }),
+    queryFn: () => accountsApi.getList({ pageSize: 100 }),
   });
 
   const { data: clientsData } = useQuery({
     queryKey: ['clients-select'],
-    queryFn: () => clientsApi.getList({ pageSize: 500 }),
+    queryFn: () => clientsApi.getList({ pageSize: 100 }),
   });
 
   const { data: topicsData } = useQuery({
     queryKey: ['script-topics-select'],
-    queryFn: () => topicsApi.getList({ pageSize: 500, status: 'approved' }),
+    queryFn: () => topicsApi.getList({ pageSize: 100, status: 'approved' }),
   });
   const topics: Topic[] = topicsData?.items ?? [];
 

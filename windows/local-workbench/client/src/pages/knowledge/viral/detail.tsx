@@ -47,12 +47,12 @@ const ViralDetailPage = () => {
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts', 'viral-method'],
-    queryFn: () => listAccounts({ page: 1, pageSize: 500 }),
+    queryFn: () => listAccounts({ page: 1, pageSize: 100 }),
     enabled: methodOpen,
   });
   const { data: clientsData } = useQuery({
     queryKey: ['clients', 'viral-method'],
-    queryFn: () => listClients({ page: 1, pageSize: 500 }),
+    queryFn: () => listClients({ page: 1, pageSize: 100 }),
     enabled: methodOpen,
   });
 

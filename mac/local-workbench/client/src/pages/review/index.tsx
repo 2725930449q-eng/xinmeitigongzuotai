@@ -527,7 +527,7 @@ const ReviewPage: React.FC = () => {
     queryKey: ['reviews', { accountFilter, periodFilter }],
     queryFn: () =>
       reviewsApi.getList({
-        pageSize: 500,
+        pageSize: 100,
         accountId: accountFilter || undefined,
         period: periodFilter || undefined,
       }),

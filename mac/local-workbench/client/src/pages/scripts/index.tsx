@@ -191,18 +191,18 @@ const ScriptsPage: React.FC = () => {
         accountId: accountFilter || undefined,
         status: undefined,
         keyword: searchKeyword || undefined,
-        pageSize: 500,
+        pageSize: 100,
       }),
   });
 
   const { data: topicsData } = useQuery({
     queryKey: ['topics-select'],
-    queryFn: () => topicsApi.getList({ pageSize: 500, status: 'approved' }),
+    queryFn: () => topicsApi.getList({ pageSize: 100, status: 'approved' }),
   });
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts'],
-    queryFn: () => accountsApi.getList({ pageSize: 500 }),
+    queryFn: () => accountsApi.getList({ pageSize: 100 }),
   });
 
   const allScripts: Script[] = scriptsData?.items ?? [];

@@ -165,7 +165,7 @@ const AccountsPage: React.FC = () => {
     queryFn: () =>
       getList({
         page: 1,
-        pageSize: 500,
+        pageSize: 100,
         keyword: searchText.trim() || undefined,
         platform: platformFilter === 'all' ? undefined : platformFilter,
         clientId: clientFilter === 'all' ? undefined : clientFilter,
@@ -174,7 +174,7 @@ const AccountsPage: React.FC = () => {
 
   const { data: clientsData } = useQuery({
     queryKey: ['clients-all'],
-    queryFn: () => getClientList({ page: 1, pageSize: 500 }),
+    queryFn: () => getClientList({ page: 1, pageSize: 100 }),
   });
 
   const items = data?.items ?? [];

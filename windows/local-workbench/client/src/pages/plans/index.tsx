@@ -193,7 +193,7 @@ const PlansPage: React.FC = () => {
     queryFn: () =>
       plans.getList({
         page: 1,
-        pageSize: 500,
+        pageSize: 100,
         accountId: accountFilter || undefined,
         status: statusFilter || undefined,
       }),
@@ -264,13 +264,13 @@ const PlansPage: React.FC = () => {
   // ===== Query: accounts =====
   const { data: accountsData } = useQuery({
     queryKey: ['accounts-all'],
-    queryFn: () => accountsApi.getList({ page: 1, pageSize: 500 }),
+    queryFn: () => accountsApi.getList({ page: 1, pageSize: 100 }),
   });
 
   // ===== Query: clients =====
   const { data: clientsData } = useQuery({
     queryKey: ['clients-all'],
-    queryFn: () => clientsApi.getList({ page: 1, pageSize: 500 }),
+    queryFn: () => clientsApi.getList({ page: 1, pageSize: 100 }),
   });
 
   const planList: Plan[] = plansData?.items || [];

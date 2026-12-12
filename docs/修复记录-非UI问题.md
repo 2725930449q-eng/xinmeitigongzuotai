@@ -18,7 +18,7 @@
 | A-8 | 热点接口校验/时区/计数竞态 | 🟡 大部分修复 | 日期/天数/条数校验；stats 改北京时间；指标按平台过滤；items 用 xmax 计数；迁移 017 把 captured_at 设为 NOT NULL |
 | A-9 | CORS 白名单写死端口 / window.confirm | ✅ 已修 | 按 hostname 允许任意回环端口；确认框改应用内弹窗 |
 | A-10 | 备份失败继续升级、回滚不恢复数据库 | ✅ 已修 | 备份失败中止；失败时用备份 psql 恢复 |
-| A-11 | 前端 pageSize 100 截断 | 🟡 部分修复 | 18 个文件兜底条数 100→500；雷达失败不再静默。完整服务端分页建议下版做 |
+| A-11 | 前端 pageSize 100 截断 | 🟡 部分修复（已回退 500） | 雷达失败不再静默。曾把 18 个文件改成 500，但后端 DTO `@Max(100)` 导致列表接口 400、页面显示空——已回退为 100；完整分页建议下版前后端一起做 |
 | A-12 | AI 返回原文进日志 | ✅ 已修 | 日志只记长度与 40 字摘要 |
 | A-13 | 令牌明文 / PG trust | 🟡 部分修复 | Windows icacls 收紧到当前用户、POSIX 600；PG 仍为本机 trust（仅监听 127.0.0.1） |
 | A-14 | lint 报错 / 缺依赖 / 无统一测试 | ✅ 已修 | 补 multer、@napi-rs/canvas；`npm test` 统一入口；ESLint 0 error |
@@ -92,3 +92,16 @@ npm test             plan-boundaries / ai-settings / ai-contracts 全部 PASS
 
 - 非法 UUID 路径参数原来会返回 500，现在统一归为 404（drizzle 的 cause.code 也会识别）
 - 同步脚本误把 Windows 专用 `boot.ps1 / watchdog*.ps1` 带进 Mac 包的问题已修正，Mac 包不再包含这些文件
+
+## 七、v2.8.1 回归修复（2026-12-12）
+
+**现象**：升级后客户信息、方案制作、内容规划页面显示为空。
+
+**原因**：A-11 把前端 18 个文件的 `pageSize` 从 100 改成 500，但后端
+accounts/clients/plans/planning/tasks 等 DTO 都是 `@Max(100)`，请求被校验拒绝（HTTP 400），
+前端拿不到数据就渲染成空列表。**数据库数据未丢失**。
+
+**修复**：前端 `pageSize` 全部回退为 100，重新构建前端，接口恢复 200，页面数据恢复。
+
+**数据核对**（修复后直接查库）：
+clients 2、accounts 4、plans 4、planning_documents 4、publish_items 26、topics 109、scripts 25。

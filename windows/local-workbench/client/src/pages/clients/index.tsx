@@ -100,7 +100,7 @@ const ClientsPage: React.FC = () => {
     queryFn: () =>
       getList({
         page: 1,
-        pageSize: 500,
+        pageSize: 100,
         keyword: searchText.trim() || undefined,
         industry: industryFilter === 'all' ? undefined : industryFilter,
       }),

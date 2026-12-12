@@ -115,12 +115,12 @@ const TopicDetailPage: React.FC = () => {
 
   const { data: contentPlansData } = useQuery({
     queryKey: ['content-plans'],
-    queryFn: () => contentPlansApi.getList({ pageSize: 500 }),
+    queryFn: () => contentPlansApi.getList({ pageSize: 100 }),
   });
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts'],
-    queryFn: () => accountsApi.getList({ pageSize: 500 }),
+    queryFn: () => accountsApi.getList({ pageSize: 100 }),
   });
 
   const contentPlans: ContentPlan[] = contentPlansData?.items ?? [];

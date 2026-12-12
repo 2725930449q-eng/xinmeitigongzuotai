@@ -137,18 +137,18 @@ const MaterialsPage: React.FC = () => {
         type: type || undefined,
         status: status || undefined,
         keyword: keyword || undefined,
-        pageSize: 500,
+        pageSize: 100,
       }),
   });
 
   const { data: accountsData } = useQuery({
     queryKey: ['accounts'],
-    queryFn: () => accountsApi.getList({ pageSize: 500 }),
+    queryFn: () => accountsApi.getList({ pageSize: 100 }),
   });
 
   const { data: scriptsData } = useQuery({
     queryKey: ['scripts'],
-    queryFn: () => scriptsApi.getList({ pageSize: 500 }),
+    queryFn: () => scriptsApi.getList({ pageSize: 100 }),
   });
 
   const accounts: Account[] = accountsData?.items ?? [];
