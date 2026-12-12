@@ -1216,13 +1216,23 @@ export const hotArchive = pgTable("hot_archive", {
   id: uuid("id").primaryKey().defaultRandom(),
   platform: varchar("platform", { length: 32 }).notNull(),
   externalId: varchar("external_id", { length: 200 }).notNull(),
+  // html | markdown | json（image 预留，暂不收）
   kind: varchar("kind", { length: 20 }).notNull().default("html"),
   path: text("path").notNull(),
   bytes: integer("bytes").notNull().default(0),
+  // 兼容旧列：sha256 保留，content_sha256 为新契约字段
   sha256: varchar("sha256", { length: 80 }).notNull().default(""),
+  contentSha256: varchar("content_sha256", { length: 80 }).notNull().default(""),
+  capturedAt: customTimestamptz("captured_at", { precision: 3 }),
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
   index("idx_hot_archive_item").on(table.platform, table.externalId),
+  uniqueIndex("idx_hot_archive_idem").on(
+    table.platform,
+    table.externalId,
+    table.kind,
+    table.capturedAt,
+  ),
 ]);
 
 export const collectorAgents = pgTable("collector_agents", {

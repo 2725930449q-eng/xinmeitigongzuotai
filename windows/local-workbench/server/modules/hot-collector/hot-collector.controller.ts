@@ -37,6 +37,17 @@ export class HotCollectorController {
     return this.service.ingestDetail(body as Parameters<HotCollectorService['ingestDetail']>[0]);
   }
 
+  @Post('hot-archive-batch')
+  ingestArchiveBatch(
+    @Headers('authorization') auth: string | undefined,
+    @Body() body: unknown,
+  ) {
+    this.token.verify(auth);
+    return this.service.ingestArchiveBatch(
+      body as Parameters<HotCollectorService['ingestArchiveBatch']>[0],
+    );
+  }
+
   @Post('collector/heartbeat')
   heartbeat(@Headers('authorization') auth: string | undefined, @Body() body: unknown) {
     this.token.verify(auth);

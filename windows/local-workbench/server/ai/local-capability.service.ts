@@ -62,6 +62,21 @@ export class LocalCapabilityService {
     return this.settings.current().model;
   }
 
+  /**
+   * 工具通道（联网搜索 / 语音转写）走 {baseUrl}/v1/tools/*，
+   * 与对话模型分开配置：换了对话服务商（如 Gemini）也不影响搜索和转写。
+   */
+  private get toolsConfig(): { baseUrl: string; apiKey: string } {
+    const settings = this.settings as unknown as {
+      tools?: () => { baseUrl: string; apiKey: string };
+    };
+    if (typeof settings.tools === 'function') {
+      const tools = settings.tools();
+      return { baseUrl: tools.baseUrl.replace(/\/+$/, ''), apiKey: tools.apiKey };
+    }
+    return { baseUrl: this.baseUrl, apiKey: this.apiKey };
+  }
+
   private async call(
     pluginId: string,
     action: string,
@@ -103,7 +118,8 @@ export class LocalCapabilityService {
 
   /** DeepSeek ASR：16bit PCM WAV / Ogg Opus，单次 ≤120 秒、≤8MB */
   async transcribeAudio(buffer: Buffer, filename = 'audio.wav'): Promise<string> {
-    if (!this.apiKey) throw new Error('未配置 AI 密钥，无法转写音频');
+    const tools = this.toolsConfig;
+    if (!tools.apiKey) throw new Error('未配置工具通道密钥，无法转写音频');
     if (buffer.length === 0) throw new Error('音频内容为空');
 
     const form = new FormData();
@@ -112,9 +128,9 @@ export class LocalCapabilityService {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120000);
     try {
-      const response = await fetch(`${this.baseUrl}/v1/tools/asr`, {
+      const response = await fetch(`${tools.baseUrl}/v1/tools/asr`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${this.apiKey}` },
+        headers: { Authorization: `Bearer ${tools.apiKey}` },
         body: form,
         signal: controller.signal,
       });
@@ -303,11 +319,12 @@ export class LocalCapabilityService {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20000);
+    const tools = this.toolsConfig;
     try {
-      const response = await fetch(`${this.baseUrl}/v1/tools/search`, {
+      const response = await fetch(`${tools.baseUrl}/v1/tools/search`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${this.apiKey}`,
+          Authorization: `Bearer ${tools.apiKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ query: q, count: Math.min(options.count ?? 10, 50) }),

@@ -43,7 +43,10 @@ const cases = [
     await assert.rejects(ai.load(cases[0].id).call('textToJson', cases[0].input), error => !error.message.includes('sensitive-invalid-json') && error.message.includes('不是合法 JSON'));
     let requested = false;
     global.fetch = async () => { requested = true; throw new Error('must not request'); };
-    assert.equal(await ai.load('new_media_web_search_assistant_1').call('searchSummary', {}), '');
+    assert.equal(
+      await ai.load('new_media_web_search_assistant_1').call('searchSummary', {}),
+      '未执行联网搜索：搜索词为空。',
+    );
     assert.equal(requested, false);
     console.log(`PASS: ${calls} mocked structured calls; 4 task-specific prompts; nested schema/types/count/enum rejection; invalid response redaction; disabled search. No network or database writes.`);
   } finally { global.fetch = realFetch; }
