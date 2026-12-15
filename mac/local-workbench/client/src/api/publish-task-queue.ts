@@ -119,6 +119,15 @@ export async function startLoginSession(body: {
   return res.data;
 }
 
+/** 打开该账号对应平台的后台窗口（抖音创作者中心 / 视频号助手） */
+export async function openAccountDashboard(body: {
+  accountId: string;
+  platform: string;
+}): Promise<{ running: boolean; pid?: number; error?: string }> {
+  const res = await axiosForBackend.post('/api/publish-task-queue/dashboard-session', body);
+  return res.data;
+}
+
 export interface AgentEnvInfo {
   deploymentRoot: string;
   projectRoot: string;

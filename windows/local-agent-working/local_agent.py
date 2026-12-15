@@ -8,6 +8,7 @@ import argparse
 import json
 import time
 import os
+import socket
 import subprocess
 import sys
 
@@ -80,6 +81,103 @@ def _temp_profile_dir(cloud_id: str, platform: str) -> str:
     target = base / safe / platform
     target.mkdir(parents=True, exist_ok=True)
     return str(target)
+
+
+def _profile_lock_state(profile_dir: str) -> str:
+    """判断浏览器 profile 目录是否正被占用：none / active / stale。
+
+    Chromium 会在 profile 目录放 SingletonLock（macOS/Linux 为符号链接，
+    目标格式 hostname-pid）。本机 pid 还活着说明有窗口或发布任务在用这个目录；
+    进程已退出则是上次崩溃残留的失效锁，可以清理。
+    """
+    lock = Path(profile_dir) / "SingletonLock"
+    try:
+        if not lock.exists() and not lock.is_symlink():
+            return "none"
+        if lock.is_symlink():
+            raw = os.readlink(lock)
+        else:
+            raw = lock.read_text("utf-8", errors="ignore").strip()
+    except Exception:
+        return "stale"
+    host, _, pid_text = raw.rpartition("-")
+    if not pid_text.isdigit():
+        return "stale"
+    if host and host != socket.gethostname():
+        return "stale"
+    try:
+        os.kill(int(pid_text), 0)
+        return "active"
+    except ProcessLookupError:
+        return "stale"
+    except PermissionError:
+        return "active"
+    except Exception:
+        return "stale"
+
+
+def _clear_profile_locks(profile_dir: str) -> None:
+    """清理失效的 Chromium 单实例锁文件（只删锁文件，不动登录数据）。"""
+    base = Path(profile_dir)
+    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"):
+        target = base / name
+        try:
+            if target.is_symlink() or target.exists():
+                target.unlink()
+        except Exception:
+            pass
+
+
+def open_dashboard(account_id: str, platform: str):
+    """用该账号专属浏览器配置打开平台后台（抖音创作者中心 / 视频号助手）。
+
+    窗口保持到用户手动关闭；同一 profile 正被占用时拦截，避免踢掉登录态。
+    """
+    from publish import douyin, sph
+
+    module = douyin if platform == "douyin" else sph
+    profile = _profile_dir(account_id, platform)
+    lock_state = _profile_lock_state(profile)
+    if lock_state == "active":
+        print("❌ 该账号的浏览器配置正被已打开的后台窗口或发布任务占用，请先关闭窗口或等任务结束")
+        sys.exit(2)
+    if lock_state == "stale":
+        print("🧹 检测到上次异常退出残留的失效锁，已清理后重新打开")
+        _clear_profile_locks(profile)
+
+    url = getattr(module, "MANAGE_URL", None) or getattr(module, "PLATFORM_URL", None)
+    if not url:
+        print("❌ 该平台没有配置后台地址")
+        sys.exit(2)
+
+    print(f"🌐 正在打开后台窗口（{platform}）：{url}")
+    print(f"📂 使用独立 profile: {profile}")
+    pw, context, page = module.launch_context(headless=False, profile_dir=profile)
+    try:
+        page.goto(url, wait_until="domcontentloaded")
+        try:
+            page.wait_for_load_state("domcontentloaded", timeout=15000)
+        except Exception:
+            pass
+        print("✅ 后台窗口已打开，使用完毕后直接关闭浏览器窗口即可（脚本会自动退出）")
+        # 等待用户关闭全部窗口：页面关闭或 context 无页面时退出
+        while True:
+            time.sleep(1)
+            try:
+                pages = [p for p in context.pages if not p.is_closed()]
+                if not pages or page.is_closed():
+                    break
+            except Exception:
+                break
+    finally:
+        try:
+            context.close()
+        except Exception:
+            pass
+        try:
+            pw.stop()
+        except Exception:
+            pass
 
 
 def _enqueue_cloud(item: dict):
@@ -373,7 +471,8 @@ def login_account(account_id: str, platform: str):
         else:
             print("⚠️ 工作台地址未配置，未上报")
         # 留一点时间让页面加载完、让用户确认登录结果，再关闭
-        wait_seconds = 20 if ok else 10
+        # 登录成功后只需短暂停留确认结果；未登录/失败仍留 10 秒供用户查看
+        wait_seconds = 8 if ok else 10
         print(f"   {wait_seconds} 秒后关闭浏览器...")
         time.sleep(wait_seconds)
     finally:
@@ -389,6 +488,13 @@ def main():
     parser.add_argument("--report-login", action="store_true", help="检测并上报云端登录态")
     parser.add_argument("--list-accounts", action="store_true", help="列出工作台账号档案")
     parser.add_argument("--login-account", default=None, metavar="ACCOUNT_ID", help="指定账号登录")
+    parser.add_argument("--open-dashboard", default=None, metavar="ACCOUNT_ID", help="打开指定账号的平台后台")
+    parser.add_argument(
+        "--dashboard-platform",
+        default="douyin",
+        choices=["douyin", "sph", "shipinhao"],
+        help="配合 --open-dashboard",
+    )
     # 工作台用 shipinhao，代理内部用 sph，两个都接受，避免参数名不一致导致进程秒退
     parser.add_argument(
         "--login-platform",
@@ -415,6 +521,10 @@ def main():
         # 统一成内部平台名：shipinhao → sph
         login_platform = "sph" if args.login_platform == "shipinhao" else args.login_platform
         login_account(args.login_account, login_platform)
+        return
+    if args.open_dashboard:
+        dash_platform = "sph" if args.dashboard_platform == "shipinhao" else args.dashboard_platform
+        open_dashboard(args.open_dashboard, dash_platform)
         return
     if args.list:
         cmd_list()

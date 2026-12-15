@@ -3,6 +3,7 @@ import blackFridayImg from '@client/src/assets/publish-banners/black-friday.jpg'
 import springFestivalImg from '@client/src/assets/publish-banners/spring-festival.jpg';
 import christmasImg from '@client/src/assets/publish-banners/christmas.jpg';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import {
   Calendar,
   List,
@@ -25,7 +26,8 @@ import {
 } from '@client/src/components/ui/card';
 import { Button } from '@client/src/components/ui/button';
 import { uploadVideo } from '@client/src/api/publish-task-queue';
-import { useCreatePublishTaskBatch } from '@client/src/hooks/usePublishTaskQueue';
+import { useCreatePublishTaskBatch, usePublishTaskList } from '@client/src/hooks/usePublishTaskQueue';
+import CreatePublishTaskDialog from '@client/src/components/publish/CreatePublishTaskDialog';
 import { Badge } from '@client/src/components/ui/badge';
 import {
   Dialog,
@@ -85,6 +87,7 @@ import {
   PLATFORM_LABELS,
   type Platform,
   type PublishItem,
+  type PublishTaskQueueItem,
 } from '@shared/api.interface';
 import { logger } from '@lark-apaas/client-toolkit/logger';
 import { showConfirm } from '@client/src/lib/local-ui';
@@ -289,11 +292,17 @@ const DaySlideCard: React.FC<{
                 </div>
               )}
             </div>
-            <DrawerClose asChild>
-              <Button variant="ghost" size="icon" aria-label="关闭">
-                <X size={18} />
+            <div className="flex items-center gap-2">
+              <Button size="sm" variant="outline" onClick={onAdd}>
+                <Plus size={14} />
+                新增
               </Button>
-            </DrawerClose>
+              <DrawerClose asChild>
+                <Button variant="ghost" size="icon" aria-label="关闭">
+                  <X size={18} />
+                </Button>
+              </DrawerClose>
+            </div>
           </div>
           <DrawerTitle className="sr-only">
             {date.getMonth() + 1}月{date.getDate()}日 发布安排
@@ -765,6 +774,7 @@ const ApproveDialog: React.FC<{
 // ========== 主页面 ==========
 const PublishPage: React.FC = () => {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [view, setView] = useState<'calendar' | 'list'>('calendar');
   const [currentMonth, setCurrentMonth] = useState(() => {
     const now = new Date();
@@ -775,6 +785,7 @@ const PublishPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('');
 
   const [formOpen, setFormOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<PublishItem | null>(null);
   const [selectedDay, setSelectedDay] = useState<Date | null>(null);
   const [prefillDate, setPrefillDate] = useState('');
@@ -794,14 +805,65 @@ const PublishPage: React.FC = () => {
 
   const items = data?.items ?? [];
 
+  // 本地执行队列中的活跃任务：还没回写日历的，合并到日历/抽屉里实时展示
+  const { data: queueData } = usePublishTaskList({ page: 1, pageSize: 100 });
+  const queueTasks: PublishTaskQueueItem[] = queueData?.items ?? [];
+  const sourceTaskIds = useMemo(
+    () => new Set(items.map((item) => item.sourceTaskId).filter(Boolean) as string[]),
+    [items],
+  );
+  const QUEUE_ACTIVE_STATUSES = ['pending', 'running', 'pending_qr', 'scheduled'];
+  const isQueueRunning = (status: string) =>
+    status === 'running' || status === 'pending_qr';
+  const queueCalendarItems = useMemo<PublishItem[]>(() => {
+    return queueTasks
+      .filter((task) => !task.parentId && QUEUE_ACTIVE_STATUSES.includes(task.status))
+      .filter((task) => !sourceTaskIds.has(task.id))
+      .filter((task) => {
+        if (accountFilter && task.accountId !== accountFilter) return false;
+        if (platformFilter) {
+          const plats = task.platforms?.length ? task.platforms : [task.platform];
+          if (!(plats as string[]).includes(platformFilter)) return false;
+        }
+        if (statusFilter) {
+          // 队列状态映射到发布状态：执行中/待扫码 → approved；待执行/已定时 → scheduled
+          const mapped = isQueueRunning(task.status) ? 'approved' : 'scheduled';
+          if (mapped !== statusFilter) return false;
+        }
+        return true;
+      })
+      .map((task) => ({
+        id: `queue-${task.id}`,
+        sourceTaskId: task.id,
+        scriptId: task.scriptId ?? '',
+        scriptTitle: task.title || '未命名作品',
+        topicId: task.topicId ?? '',
+        accountId: task.accountId ?? '',
+        accountName: task.accountName ?? (task.loginMode === 'guest' ? '临时发布' : ''),
+        platforms: (task.platforms?.length ? task.platforms : [task.platform]) as Platform[],
+        scheduledTime: task.scheduledTime || task.createdAt,
+        status: (isQueueRunning(task.status) ? 'approved' : 'scheduled') as PublishItem['status'],
+        createdAt: task.createdAt,
+      }));
+  }, [queueTasks, sourceTaskIds, accountFilter, platformFilter, statusFilter]);
+
+  /** 日历/列表统一数据源：日历排期 + 队列中尚未落盘的活跃任务 */
+  const calendarItems = useMemo(
+    () => [...items, ...queueCalendarItems],
+    [items, queueCalendarItems],
+  );
+
   // 账号列表（从发布项提取）
   const accounts = useMemo(() => {
     const map = new Map<string, string>();
     items.forEach((item) => {
-      map.set(item.accountId, item.accountName);
+      if (item.accountId) map.set(item.accountId, item.accountName);
+    });
+    queueTasks.forEach((task) => {
+      if (task.accountId && task.accountName) map.set(task.accountId, task.accountName);
     });
     return Array.from(map.entries());
-  }, [items]);
+  }, [items, queueTasks]);
 
   // Mutations
   const batchMutation = useCreatePublishTaskBatch();
@@ -854,7 +916,7 @@ const PublishPage: React.FC = () => {
   // 按日期分组
   const itemsByDay = useMemo(() => {
     const map = new Map<string, PublishItem[]>();
-    items.forEach((item) => {
+    calendarItems.forEach((item) => {
       const dateStr = item.scheduledTime
         ? formatDateKey(new Date(item.scheduledTime))
         : '';
@@ -863,7 +925,7 @@ const PublishPage: React.FC = () => {
       map.get(dateStr)!.push(item);
     });
     return map;
-  }, [items]);
+  }, [calendarItems]);
 
   const monthDays = getMonthDays(currentMonth.year, currentMonth.month);
   const today = new Date();
@@ -952,6 +1014,15 @@ const PublishPage: React.FC = () => {
     ? itemsByDay.get(formatDateKey(selectedDay)) ?? []
     : [];
 
+  const handleViewDayItem = (item: PublishItem) => {
+    // 队列里尚未落盘的任务：跳到执行队列查看日志/状态
+    if (item.id.startsWith('queue-')) {
+      navigate('/publish/task-queue');
+      return;
+    }
+    handleEdit(item);
+  };
+
   const bannerKey = `${currentMonth.year}-${currentMonth.month + 1}`;
   const monthBanner = MONTH_BANNERS[bannerKey];
 
@@ -961,13 +1032,12 @@ const PublishPage: React.FC = () => {
       const y = presetDate.getFullYear();
       const m = String(presetDate.getMonth() + 1).padStart(2, '0');
       const d = String(presetDate.getDate()).padStart(2, '0');
-      const defaultTime = `${y}-${m}-${d}T18:00`;
-      setPrefillDate(defaultTime);
+      setPrefillDate(`${y}-${m}-${d}T18:00`);
     } else {
       setPrefillDate('');
     }
     setSelectedDay(null);
-    setFormOpen(true);
+    setCreateOpen(true);
   };
 
   return (
@@ -1229,7 +1299,7 @@ const extraCount = dayList.length - Math.min(dayList.length, 2);
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {items.length === 0 ? (
+                {calendarItems.length === 0 ? (
                   <TableRow>
                     <TableCell
                       colSpan={7}
@@ -1239,7 +1309,7 @@ const extraCount = dayList.length - Math.min(dayList.length, 2);
                     </TableCell>
                   </TableRow>
                 ) : (
-                  items.map((item) => (
+                  calendarItems.map((item) => (
                     <TableRow key={item.id}>
                       <TableCell className="font-medium">
                         {item.scriptTitle}
@@ -1340,14 +1410,27 @@ const extraCount = dayList.length - Math.min(dayList.length, 2);
         </Card>
       )}
 
-      {/* 新增/编辑弹窗 */}
+      {/* 新增：与本地执行队列统一的真实发布任务弹窗（可只存日历计划） */}
+      <CreatePublishTaskDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        theme="light"
+        allowPlanOnly
+        defaultScheduledTime={prefillDate}
+        onCreated={() => {
+          void queryClient.invalidateQueries({ queryKey: ['publish'] });
+          void queryClient.invalidateQueries({ queryKey: ['publish-task-queue'] });
+        }}
+      />
+
+      {/* 编辑已有排期：保留原编辑表单 */}
       <PublishForm
         open={formOpen}
         onOpenChange={setFormOpen}
         editing={editingItem}
         prefillDate={prefillDate}
         onSubmit={handleFormSubmit}
-        submitting={createMutation.isPending || updateMutation.isPending}
+        submitting={updateMutation.isPending}
       />
 
       {/* 日详情右侧滑卡 */}
@@ -1356,7 +1439,7 @@ const extraCount = dayList.length - Math.min(dayList.length, 2);
         items={dayItems}
         onClose={() => setSelectedDay(null)}
         onAdd={() => selectedDay && handleOpenAddForm(selectedDay)}
-        onView={handleEdit}
+        onView={handleViewDayItem}
       />
 
       {/* 确认发布弹窗 */}

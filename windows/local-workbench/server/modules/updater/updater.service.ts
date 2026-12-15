@@ -41,6 +41,8 @@ export class UpdaterService {
   private readonly logger = new Logger(UpdaterService.name);
   private cachedLatest = '';
   private checkedAt: string | null = null;
+  /** 内存互斥锁：防止前端连点触发并发升级 */
+  private upgradingLock = false;
 
   /** 工作台目录（local-workbench） */
   private workbenchRoot(): string {
@@ -156,37 +158,54 @@ export class UpdaterService {
   }
 
   async upgrade(): Promise<UpdaterStatus> {
-    const repo = this.repoRoot();
-    if (!repo) {
-      return { ...(await this.status()), message: '当前目录不是 git 仓库，无法升级' };
-    }
-    if (existsSync(this.flagPath())) {
+    // 审计：连点「立即升级」时只允许一个升级流程
+    if (this.upgradingLock) {
       return { ...(await this.status()), message: '已经有一个升级在进行中' };
     }
+    this.upgradingLock = true;
+    try {
+      const repo = this.repoRoot();
+      if (!repo) {
+        return { ...(await this.status()), message: '当前目录不是 git 仓库，无法升级' };
+      }
+      if (existsSync(this.flagPath())) {
+        return { ...(await this.status()), message: '已经有一个升级在进行中' };
+      }
 
-    const status = await this.check();
-    if (!status.updateAvailable) {
-      return { ...status, message: '已是最新版本' };
+      const status = await this.check();
+      if (!status.updateAvailable) {
+        return { ...status, message: '已是最新版本' };
+      }
+
+      mkdirSync(join(this.workbenchRoot(), 'logs'), { recursive: true });
+      writeFileSync(this.flagPath(), new Date().toISOString(), 'utf8');
+      this.writeState({
+        lastUpgradeAt: new Date().toISOString(),
+        lastUpgradeResult: '进行中',
+        message: `正在升级到 v${status.latestVersion}`,
+      });
+
+      const script = join(this.workbenchRoot(), 'scripts', 'updater-run.js');
+      const child = spawn(process.execPath, [script, `v${status.latestVersion}`], {
+        cwd: this.workbenchRoot(),
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: { ...process.env, LC_REPO_ROOT: repo, LC_WORKBENCH_ROOT: this.workbenchRoot() },
+      });
+      child.unref();
+
+      return {
+        ...status,
+        upgrading: true,
+        message: `正在升级到 v${status.latestVersion}（服务将在完成后自动重启）`,
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`发起升级失败：${message}`);
+      return { ...(await this.status()), message: `发起升级失败：${message}` };
+    } finally {
+      this.upgradingLock = false;
     }
-
-    mkdirSync(join(this.workbenchRoot(), 'logs'), { recursive: true });
-    writeFileSync(this.flagPath(), new Date().toISOString(), 'utf8');
-    this.writeState({
-      lastUpgradeAt: new Date().toISOString(),
-      lastUpgradeResult: '进行中',
-      message: `正在升级到 v${status.latestVersion}`,
-    });
-
-    const script = join(this.workbenchRoot(), 'scripts', 'updater-run.js');
-    const child = spawn(process.execPath, [script, `v${status.latestVersion}`], {
-      cwd: this.workbenchRoot(),
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: { ...process.env, LC_REPO_ROOT: repo, LC_WORKBENCH_ROOT: this.workbenchRoot() },
-    });
-    child.unref();
-
-    return { ...status, upgrading: true, message: `正在升级到 v${status.latestVersion}（服务将在完成后自动重启）` };
   }
 }

@@ -591,10 +591,10 @@ const ReviewPage: React.FC = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-0px)] -m-6 p-0">
+    <div className="h-[calc(100vh-16px)]">
       <div className="flex h-full">
         {/* 左侧列表 */}
-        <div className="w-80 border-r border-border flex flex-col bg-card/30">
+        <div className="w-80 shrink-0 border-r border-border flex flex-col bg-card/30">
           <div className="p-4 border-b border-border">
             <h1 className="text-xl font-bold text-foreground mb-1">复盘迭代</h1>
             <p className="text-xs text-muted-foreground">

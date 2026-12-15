@@ -883,6 +883,8 @@ export interface PublishItem {
   publishedTime?: string;
   status: 'draft' | 'pending_approval' | 'approved' | 'scheduled' | 'published' | 'failed';
   publishData?: PublishData;
+  /** 由本地执行队列任务自动回写时记录来源任务 id（用于日历去重） */
+  sourceTaskId?: string;
   createdAt: string;
 }
 

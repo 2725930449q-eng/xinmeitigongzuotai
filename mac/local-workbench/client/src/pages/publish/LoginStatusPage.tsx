@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Loader2, RefreshCw, ShieldAlert, ShieldCheck, Stethoscope } from 'lucide-react';
+import { ExternalLink, Loader2, RefreshCw, ShieldAlert, ShieldCheck, Stethoscope } from 'lucide-react';
 
 import { Button } from '@client/src/components/ui/button';
 import { Badge } from '@client/src/components/ui/badge';
@@ -65,6 +65,27 @@ const LoginStatusPage = () => {
       toast.error(message || '启动登录失败，请点「环境自检」查看原因', {
         duration: 8000,
       });
+    },
+  });
+
+  const dashboardMutation = useMutation({
+    mutationFn: (body: { accountId: string; platform: string }) =>
+      api.openAccountDashboard(body),
+    onSuccess: (result) => {
+      if (!result?.running) {
+        toast.error(result?.error || '未能打开后台窗口，请点「环境自检」查看原因', {
+          duration: 8000,
+        });
+        return;
+      }
+      toast.success('已打开平台后台窗口，使用完毕后关闭浏览器即可');
+    },
+    onError: (error: unknown) => {
+      const message =
+        (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
+          ?.message ||
+        (error instanceof Error ? error.message : '');
+      toast.error(message || '打开后台失败，请稍后重试', { duration: 8000 });
     },
   });
 
@@ -217,6 +238,33 @@ const LoginStatusPage = () => {
                               )}
                               {!loggedIn && !pending && (
                                 <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
+                              )}
+                              {loggedIn && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  className="h-7 px-2 text-xs text-[var(--primary)]"
+                                  disabled={
+                                    dashboardMutation.isPending &&
+                                    dashboardMutation.variables?.accountId === row.accountId &&
+                                    dashboardMutation.variables?.platform === p.key
+                                  }
+                                  onClick={() =>
+                                    dashboardMutation.mutate({
+                                      accountId: row.accountId,
+                                      platform: p.key,
+                                    })
+                                  }
+                                >
+                                  {dashboardMutation.isPending &&
+                                  dashboardMutation.variables?.accountId === row.accountId &&
+                                  dashboardMutation.variables?.platform === p.key ? (
+                                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <ExternalLink className="mr-1 h-3.5 w-3.5" />
+                                  )}
+                                  查看后台
+                                </Button>
                               )}
                               {loggedIn && (
                                 <Button

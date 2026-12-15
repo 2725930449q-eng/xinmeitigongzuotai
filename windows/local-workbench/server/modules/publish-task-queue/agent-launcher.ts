@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { hostname } from 'node:os';
 
 import {
   agentRoot,
@@ -116,6 +117,113 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
     return { running: true, pid: child.pid };
   } catch (error) {
     const message = `拉起登录进程失败：${error instanceof Error ? error.message : String(error)}`;
+    logLoginFailure(message);
+    return { running: false, error: message };
+  }
+}
+
+
+/** 判断 Chromium 单实例锁归属：none / active / stale */
+export function profileLockState(profileDir: string): 'none' | 'active' | 'stale' {
+  const lock = join(profileDir, 'SingletonLock');
+  let raw = '';
+  try {
+    const stat = fs.lstatSync(lock);
+    if (stat.isSymbolicLink()) raw = fs.readlinkSync(lock);
+    else raw = fs.readFileSync(lock, 'utf8').trim();
+  } catch {
+    return 'none';
+  }
+  const match = /^(.*)-(\d+)$/.exec(raw);
+  if (!match) return 'stale';
+  const [, host, pidText] = match;
+  if (host && host !== hostname()) return 'stale';
+  return isAlive(Number(pidText)) ? 'active' : 'stale';
+}
+
+/** 清理失效锁文件（只删 Chromium 锁，不动 Cookie/登录数据） */
+export function clearProfileLocks(profileDir: string): void {
+  for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile']) {
+    try {
+      fs.rmSync(join(profileDir, name), { force: true });
+    } catch {
+      // 清理失败交给 Python 再试
+    }
+  }
+}
+
+/**
+ * 用账号独立浏览器配置打开平台后台（抖音创作者中心 / 视频号助手）。
+ * 同一 profile 已被占用时直接拒绝，避免两个 Chromium 抢目录踢掉登录态。
+ */
+export function openAccountDashboard(accountId: string, platform: string): AgentStatus {
+  if (!/^[0-9a-fA-F-]{8,64}$/.test(accountId)) {
+    return { running: false, error: '账号 ID 不合法' };
+  }
+  if (platform !== 'douyin' && platform !== 'shipinhao') {
+    return { running: false, error: '平台参数不合法' };
+  }
+  const root = agentRoot();
+  const pythonInfo = resolveAgentPython();
+  if (!pythonInfo.path) {
+    return {
+      running: false,
+      error: '未找到发布代理的 Python 运行环境，请先在「账号登录态」页点「环境自检」查看详情。',
+    };
+  }
+
+  // 与 local_agent.py 的 _profile_dir 保持一致：视频号内部平台名是 sph
+  const internalPlatform = platform === 'shipinhao' ? 'sph' : 'douyin';
+  const safeAccount = accountId.replace(/[/\\]/g, '_');
+  const profileDir = join(root, 'browser_profiles', safeAccount, internalPlatform);
+  const lockState = profileLockState(profileDir);
+  if (lockState === 'active') {
+    return {
+      running: false,
+      error: '该账号的后台窗口或发布任务正在使用浏览器配置，请先关闭已打开的窗口或等待任务完成后再试。',
+    };
+  }
+  if (lockState === 'stale') clearProfileLocks(profileDir);
+
+  const tmpDir = join(root, 'logs', 'tmp');
+  try {
+    mkdirSync(tmpDir, { recursive: true });
+  } catch {
+    // ignore
+  }
+  const logFile = join(root, 'logs', 'dashboard-session.log');
+  logLoginFailure(`打开后台：account=${accountId} platform=${platform} python=${pythonInfo.path}（${pythonInfo.source}）`);
+  try {
+    const child = spawn(
+      pythonInfo.path,
+      [
+        '-u',
+        'local_agent.py',
+        '--open-dashboard',
+        accountId,
+        '--dashboard-platform',
+        internalPlatform,
+      ],
+      {
+        cwd: root,
+        detached: true,
+        stdio: ['ignore', fs.openSync(logFile, 'a'), fs.openSync(logFile, 'a')],
+        windowsHide: true,
+        env: {
+          ...process.env,
+          ...browsersEnv(),
+          PYTHONIOENCODING: 'utf-8',
+          PYTHONUTF8: '1',
+          TMP: tmpDir,
+          TEMP: tmpDir,
+          TMPDIR: tmpDir,
+        },
+      },
+    );
+    child.unref();
+    return { running: true, pid: child.pid };
+  } catch (error) {
+    const message = `打开后台窗口失败：${error instanceof Error ? error.message : String(error)}`;
     logLoginFailure(message);
     return { running: false, error: message };
   }

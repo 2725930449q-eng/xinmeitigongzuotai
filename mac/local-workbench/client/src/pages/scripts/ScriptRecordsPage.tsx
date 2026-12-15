@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams, useNavigate } from 'react-router-dom';
+import { useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import {
   FileText,
   Zap,
@@ -96,6 +96,7 @@ const getStatusLabel = (status: string): string => {
 const ScriptRecordsPage: React.FC = () => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const [generateOpen, setGenerateOpen] = useState(false);
   const [generateTopicId, setGenerateTopicId] = useState(searchParams.get('topicId') ?? '');
@@ -105,11 +106,11 @@ const ScriptRecordsPage: React.FC = () => {
   const [aiEditOpen, setAiEditOpen] = useState(false);
   const [aiEditInstruction, setAiEditInstruction] = useState('');
 
-  // 筛选状态
-  const [clientFilter, setClientFilter] = useState<string>('');
-  const [accountFilter, setAccountFilter] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<string>('');
-  const [searchKeyword, setSearchKeyword] = useState<string>('');
+  // 筛选状态：与 URL 查询参数双向同步，进详情再返回时保持原样
+  const clientFilter = searchParams.get('client') ?? '';
+  const accountFilter = searchParams.get('account') ?? '';
+  const statusFilter = searchParams.get('status') ?? '';
+  const searchKeyword = searchParams.get('keyword') ?? '';
   const [selectedScriptIds, setSelectedScriptIds] = useState<string[]>([]);
 
   // 抽屉状态
@@ -168,6 +169,29 @@ const ScriptRecordsPage: React.FC = () => {
   const allScripts: Script[] = scriptsData?.items ?? [];
   const accounts: Account[] = accountsData?.items ?? [];
   const clients: Client[] = clientsData?.items ?? [];
+
+  // 更新筛选时写回 URL（replace 不污染浏览器前进/后退栈）
+  const updateFilter = (
+    key: 'client' | 'account' | 'status' | 'keyword',
+    value: string,
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    // 切换客户时：已选账号不属于新客户则自动清空，避免列表空得莫名其妙
+    if (key === 'client' && value) {
+      const currentAccount = next.get('account');
+      if (currentAccount) {
+        const acc = accounts.find((a: Account) => a.id === currentAccount);
+        if (!acc || acc.clientId !== value) next.delete('account');
+      }
+    }
+    setSearchParams(next, { replace: true });
+  };
+  const setClientFilter = (value: string) => updateFilter('client', value);
+  const setAccountFilter = (value: string) => updateFilter('account', value);
+  const setStatusFilter = (value: string) => updateFilter('status', value);
+  const setSearchKeyword = (value: string) => updateFilter('keyword', value);
 
   // 账号 → 客户 映射
   const accountClientMap = useMemo(() => {
@@ -229,7 +253,16 @@ const ScriptRecordsPage: React.FC = () => {
     onSuccess: () => {
       toast.success('已提交后台创作，请在脚本记录查看进度');
       setGenerateOpen(false);
-      setSearchParams({});
+      // 只移除「生成」相关参数，保留当前筛选
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('generate');
+          next.delete('topicId');
+          return next;
+        },
+        { replace: true },
+      );
       queryClient.invalidateQueries({ queryKey: ['script-records'] });
     },
     onError: (error: unknown) => toast.error(extractErrorMessage(error, '脚本创作提交失败')),
@@ -316,7 +349,10 @@ const ScriptRecordsPage: React.FC = () => {
   };
 
   const openDrawer = (script: Script) => {
-    navigate(`/scripts/records/${script.id}`);
+    // 带上来源路径与筛选串，详情页返回时可原样恢复
+    navigate(`/scripts/records/${script.id}`, {
+      state: { fromPath: location.pathname, fromSearch: location.search },
+    });
   };
 
   const closeDrawer = () => {

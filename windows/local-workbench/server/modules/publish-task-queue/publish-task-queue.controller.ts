@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Body,
   Controller,
   Delete,
@@ -41,6 +42,7 @@ import { inspectAgentEnvironment } from './agent-runtime';
 import {
   ensureAgentRunning,
   getAgentStatus as getAgentStatusSnapshot,
+  openAccountDashboard,
   startAccountLogin,
 } from './agent-launcher';
 
@@ -102,6 +104,29 @@ export class PublishTaskQueueController {
       throw new ServiceUnavailableException(
         result.error ||
           '未能启动登录浏览器：发布代理不可用，请在「账号登录态」页点「环境自检」查看详情。',
+      );
+    }
+    return result;
+  }
+
+  @Post('dashboard-session')
+  async openDashboardSession(
+    @Body() body: { accountId?: string; platform?: string },
+  ) {
+    if (!body?.accountId || !body?.platform) {
+      throw new BadRequestException('请指定账号和平台');
+    }
+    if (body.platform !== 'douyin' && body.platform !== 'shipinhao') {
+      throw new BadRequestException('平台参数不合法');
+    }
+    const result = openAccountDashboard(body.accountId, body.platform);
+    if (!result.running) {
+      // 被占用属于可预期冲突，返回 409 让前端直接展示原因
+      if (result.error && result.error.includes('占用')) {
+        throw new ConflictException(result.error);
+      }
+      throw new ServiceUnavailableException(
+        result.error || '未能打开后台窗口，请在「账号登录态」页点「环境自检」查看详情。',
       );
     }
     return result;

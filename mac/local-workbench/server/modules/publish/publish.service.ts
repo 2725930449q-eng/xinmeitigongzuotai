@@ -60,6 +60,7 @@ export class PublishService {
         publishedTime: publishItems.publishedTime,
         status: publishItems.status,
         publishData: publishItems.publishData,
+        sourceTaskId: publishItems.sourceTaskId,
         createdAt: publishItems.createdAt,
         scriptTitle: scripts.title,
         accountName: accounts.accountName,
@@ -87,6 +88,7 @@ export class PublishService {
       publishedTime: row.publishedTime ? row.publishedTime.toISOString() : undefined,
       status: row.status as PublishItem['status'],
       publishData: (row.publishData as PublishData | undefined) ?? undefined,
+      sourceTaskId: row.sourceTaskId ?? undefined,
       createdAt: row.createdAt.toISOString(),
     }));
 
@@ -105,6 +107,7 @@ export class PublishService {
         publishedTime: publishItems.publishedTime,
         status: publishItems.status,
         publishData: publishItems.publishData,
+        sourceTaskId: publishItems.sourceTaskId,
         createdAt: publishItems.createdAt,
         scriptTitle: scripts.title,
         accountName: accounts.accountName,
@@ -132,6 +135,7 @@ export class PublishService {
       publishedTime: row.publishedTime ? row.publishedTime.toISOString() : undefined,
       status: row.status as PublishItem['status'],
       publishData: (row.publishData as PublishData | undefined) ?? undefined,
+      sourceTaskId: row.sourceTaskId ?? undefined,
       createdAt: row.createdAt.toISOString(),
     };
   }

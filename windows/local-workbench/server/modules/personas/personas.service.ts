@@ -11,7 +11,7 @@ import {
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
 import { readFileSync } from 'node:fs';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, notInArray, sql } from 'drizzle-orm';
 
 import { LocalCapabilityService } from '@server/ai/local-capability.service';
 
@@ -813,7 +813,7 @@ export class PersonasService {
         .where(
           and(
             eq(accounts.personaId, personaId),
-            sql`${accounts.id} not in ${sql.raw(`(${ids.map((id) => `'${id}'`).join(',')})`)}`,
+            notInArray(accounts.id, ids),
           ),
         );
     } else {

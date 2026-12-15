@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
-import { join } from 'path';
+import { basename, extname, join } from 'path';
 import { __express as hbsExpressEngine } from 'hbs';
 
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -77,8 +77,25 @@ async function bootstrap() {
   app.setBaseViewsDir(join(process.cwd(), 'dist/client'));
   app.setViewEngine('html');
   app.engine('html', hbsExpressEngine);
+  // 审计：上传目录只允许内联展示白名单内的图片/音视频；
+  // 其他扩展名（如 .html/.svg）强制下载，避免同源脚本执行
+  const INLINE_SAFE_EXTS = new Set([
+    '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif',
+    '.mp4', '.mov', '.webm', '.m4v',
+    '.mp3', '.m4a', '.wav', '.ogg', '.aac',
+  ]);
   app.useStaticAssets(join(process.cwd(), 'data', 'uploads'), {
     prefix: '/local-files',
+    setHeaders: (res, filePath) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      const ext = extname(filePath).toLowerCase();
+      if (!INLINE_SAFE_EXTS.has(ext)) {
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename*=UTF-8''${encodeURIComponent(basename(filePath))}`,
+        );
+      }
+    },
   });
   // 前端构建产物：/assets、/favicon 等静态文件直接返回，index:false 保证 / 仍走模板渲染
   app.useStaticAssets(join(process.cwd(), 'dist', 'client'), {

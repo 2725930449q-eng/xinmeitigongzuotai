@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Lightbulb,
@@ -124,15 +124,16 @@ const statusOptions: WorkflowStatus[] = [
 const TopicsPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isLibraryPage = location.pathname === '/topics/library';
   const queryClient = useQueryClient();
 
-  // 筛选状态
-  const [contentPlanId, setContentPlanId] = useState<string>('');
-  const [accountId, setAccountId] = useState<string>('');
-  const [contentFormat, setContentFormat] = useState<string>('');
-  const [status, setStatus] = useState<string>('');
-  const [keyword, setKeyword] = useState<string>('');
+  // 筛选状态：与 URL 查询参数双向同步，进详情再返回时保持原样
+  const contentPlanId = searchParams.get('plan') ?? '';
+  const accountId = searchParams.get('account') ?? '';
+  const contentFormat = searchParams.get('format') ?? '';
+  const status = searchParams.get('status') ?? '';
+  const keyword = searchParams.get('keyword') ?? '';
 
   // 弹窗状态
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
@@ -200,6 +201,39 @@ const TopicsPage: React.FC = () => {
   const generationAccounts = genClientId ? accounts.filter((account) => account.clientId === genClientId) : accounts;
   const generationPlans = contentPlans.filter((plan) => !genAccountId || plan.accountId === genAccountId);
   const allTopics: Topic[] = topicsData?.items ?? [];
+
+  // 顶部筛选：账号变化时同步过滤可选规划，并校验已选规划是否仍属于该账号
+  const filterPlans = accountId
+    ? contentPlans.filter((plan: ContentPlan) => plan.accountId === accountId)
+    : contentPlans;
+  const updateFilter = (
+    key: 'plan' | 'account' | 'format' | 'status' | 'keyword',
+    value: string,
+  ) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    if (key === 'account') {
+      const planId = next.get('plan');
+      if (planId) {
+        const plan = contentPlans.find((p: ContentPlan) => p.id === planId);
+        if (!plan || (value && plan.accountId !== value)) next.delete('plan');
+      }
+    }
+    if (key === 'plan' && value) {
+      const plan = contentPlans.find((p: ContentPlan) => p.id === value);
+      const currentAccount = next.get('account');
+      if (plan?.accountId && currentAccount && plan.accountId !== currentAccount) {
+        next.delete('account');
+      }
+    }
+    setSearchParams(next, { replace: true });
+  };
+  const setContentPlanId = (value: string) => updateFilter('plan', value);
+  const setAccountId = (value: string) => updateFilter('account', value);
+  const setContentFormat = (value: string) => updateFilter('format', value);
+  const setStatus = (value: string) => updateFilter('status', value);
+  const setKeyword = (value: string) => updateFilter('keyword', value);
 
   // 客户端过滤：内容形式（API 不支持该筛选参数）
   const topics: Topic[] = useMemo(() => {
@@ -549,7 +583,7 @@ const TopicsPage: React.FC = () => {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="">全部规划</SelectItem>
-                  {generationPlans.map((plan: ContentPlan) => (
+                  {filterPlans.map((plan: ContentPlan) => (
                     <SelectItem key={plan.id} value={plan.id}>
                       {plan.stageName} ({plan.accountName})
                     </SelectItem>
@@ -1149,7 +1183,11 @@ const TopicsPage: React.FC = () => {
               <DrawerFooter className="border-t border-border px-6 py-4 flex-row justify-end gap-2">
                 <Button
                   variant="outline"
-                  onClick={() => navigate(`/topics/${selectedTopic.id}`)}
+                  onClick={() =>
+                    navigate(`/topics/${selectedTopic.id}`, {
+                      state: { fromPath: location.pathname, fromSearch: location.search },
+                    })
+                  }
                 >
                   <ExternalLink size={14} />
                   查看完整详情

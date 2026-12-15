@@ -77,7 +77,9 @@ function backupDatabase() {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const file = path.join(backupDir, `pre-upgrade-${stamp}.sql`);
     const pgDump = process.env.PG_DUMP_PATH || 'pg_dump';
-    run(pgDump, ['--no-owner', '--no-privileges', '-f', file, url], { timeout: 10 * 60 * 1000 });
+    run(pgDump, ['--clean', '--if-exists', '--no-owner', '--no-privileges', '-f', file, url], {
+      timeout: 10 * 60 * 1000,
+    });
     log(`数据库已备份：${file}`);
     return file;
   } catch (error) {
@@ -102,7 +104,8 @@ function main() {
     log('代码已切换到目标版本');
 
     const hasLock = fs.existsSync(path.join(workbenchRoot, 'package-lock.json'));
-    run('npm', ['ci', ...(hasLock ? [] : ['--no-audit', '--no-fund'])], {
+    // 有锁文件用 npm ci；没有锁文件降级 npm install
+    run('npm', hasLock ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'], {
       cwd: workbenchRoot,
       timeout: 30 * 60 * 1000,
     }).toString();

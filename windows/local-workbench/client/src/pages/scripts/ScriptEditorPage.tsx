@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ClipboardCopy, Download, Loader2, Save, Sparkles, Flame } from 'lucide-react';
 import { toast } from 'sonner';
@@ -27,6 +27,7 @@ const statusClass: Record<string, string> = {
 export default function ScriptEditorPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const [script, setScript] = useState<Script | null>(null);
   const [title, setTitle] = useState('');
@@ -100,7 +101,12 @@ export default function ScriptEditorPage() {
   if (isLoading || !script) return <div className="p-8 flex items-center gap-2"><Loader2 className="animate-spin" />正在读取脚本…</div>;
   const status = String(script.status);
   return <div className="p-6 space-y-6 max-w-[1400px]">
-    <div className="flex items-center justify-between gap-4"><div className="flex items-center gap-3"><Button variant="ghost" onClick={() => navigate('/scripts/records')}><ArrowLeft size={16} />返回脚本记录</Button><h1 className="text-2xl font-bold">脚本编辑</h1><Badge variant="outline" className={statusClass[status]}>{SCRIPT_STATUS_LABELS[status as ScriptStatus] ?? status}</Badge></div><div className="flex gap-2"><Button variant="outline" disabled={fromScriptMutation.isPending} onClick={() => fromScriptMutation.mutate()}><Flame size={16} /> 拆解这条</Button><Button variant="outline" onClick={copyJianying}><ClipboardCopy size={16} />复制剪映指令</Button><Button variant="outline" onClick={exportOral}><Download size={16} />导出口播逐字稿</Button>{status !== 'approved' && <Button onClick={() => approveMutation.mutate()} disabled={approveMutation.isPending}><Check size={16} />确认已修改完毕</Button>}</div></div>
+    <div className="flex items-center justify-between gap-4"><div className="flex items-center gap-3"><Button variant="ghost" onClick={() => {
+        // 从列表带过来的来源路径+筛选优先；直接刷新详情页导致 state 丢失时回退列表
+        const from = location.state as { fromPath?: string; fromSearch?: string } | null;
+        if (from?.fromPath) navigate(`${from.fromPath}${from.fromSearch || ''}`);
+        else navigate('/scripts/records');
+      }}><ArrowLeft size={16} />返回脚本记录</Button><h1 className="text-2xl font-bold">脚本编辑</h1><Badge variant="outline" className={statusClass[status]}>{SCRIPT_STATUS_LABELS[status as ScriptStatus] ?? status}</Badge></div><div className="flex gap-2"><Button variant="outline" disabled={fromScriptMutation.isPending} onClick={() => fromScriptMutation.mutate()}><Flame size={16} /> 拆解这条</Button><Button variant="outline" onClick={copyJianying}><ClipboardCopy size={16} />复制剪映指令</Button><Button variant="outline" onClick={exportOral}><Download size={16} />导出口播逐字稿</Button>{status !== 'approved' && <Button onClick={() => approveMutation.mutate()} disabled={approveMutation.isPending}><Check size={16} />确认已修改完毕</Button>}</div></div>
     {status === 'in_progress' && <Card className="border-blue-500/30"><CardContent className="py-4 text-blue-300">后台正在创作脚本，页面会自动刷新进度。创作完成后可在此审核。</CardContent></Card>}
     {status === 'failed' && <Card className="border-red-500/30"><CardContent className="py-4 text-red-300">本次脚本创作失败，可以返回记录页重新发起创作。</CardContent></Card>}
     <div className="grid gap-6 lg:grid-cols-[320px_1fr]">

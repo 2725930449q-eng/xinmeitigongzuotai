@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -91,9 +91,21 @@ const statusOptions: WorkflowStatus[] = [
 const TopicDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
+
+  // 返回列表：优先回到带筛选参数的来源地址；直接刷新详情页则安全回退
+  const goBack = () => {
+    const from = location.state as { fromPath?: string; fromSearch?: string } | null;
+    if (from?.fromPath) {
+      navigate(`${from.fromPath}${from.fromSearch || ''}`);
+      return;
+    }
+    if (window.history.length > 1) navigate(-1);
+    else navigate('/topics');
+  };
 
   // 表单状态
   const [formContentPlanId, setFormContentPlanId] = useState('');
@@ -211,7 +223,7 @@ const TopicDetailPage: React.FC = () => {
       <div className="p-6">
         <Button
           variant="ghost"
-          onClick={() => navigate(-1)}
+          onClick={goBack}
           className="mb-6"
         >
           <ArrowLeft size={16} />
@@ -236,7 +248,7 @@ const TopicDetailPage: React.FC = () => {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => navigate(-1)}
+            onClick={goBack}
             aria-label="返回"
           >
             <ArrowLeft size={20} />
