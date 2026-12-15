@@ -284,15 +284,18 @@ const healthy = () =>
       say('启动发布代理…');
       const out = fs.openSync(path.join(LOG_DIR, 'agent.out.log'), 'a');
       const err = fs.openSync(path.join(LOG_DIR, 'agent.err.log'), 'a');
+      const agentEnv = {
+        ...process.env,
+        PYTHONUTF8: '1',
+        LC_AGENT_BASE_URL: `http://127.0.0.1:${AppPort}`,
+      };
+      // 包内自带 Chromium 时让 Playwright 用它；没有 browsers 目录（旧便携版升级上来）时
+      // 不设置该变量，让代理正常使用系统 Chrome
+      const browsersDir = path.join(ROOT, 'browsers');
+      if (fs.existsSync(browsersDir)) agentEnv.PLAYWRIGHT_BROWSERS_PATH = browsersDir;
       const child = spawn(agentPython, [agentMain], {
         cwd: AGENT,
-        env: {
-          ...process.env,
-          PYTHONUTF8: '1',
-          // 包内自带 Chromium：目标电脑没装 Chrome 也能发作品
-          PLAYWRIGHT_BROWSERS_PATH: path.join(ROOT, 'browsers'),
-          LC_AGENT_BASE_URL: `http://127.0.0.1:${AppPort}`,
-        },
+        env: agentEnv,
         detached: true,
         stdio: ['ignore', out, err],
         windowsHide: true,
