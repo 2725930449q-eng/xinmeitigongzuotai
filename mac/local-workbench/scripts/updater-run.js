@@ -77,9 +77,12 @@ function backupDatabase() {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const file = path.join(backupDir, `pre-upgrade-${stamp}.sql`);
     const pgDump = process.env.PG_DUMP_PATH || 'pg_dump';
-    run(pgDump, ['--clean', '--if-exists', '--no-owner', '--no-privileges', '-f', file, url], {
-      timeout: 10 * 60 * 1000,
-    });
+    // --clean --if-exists：迁移可能已经建了新表/新列，回滚 psql 时先删后建才不会因对象已存在报错
+    run(
+      pgDump,
+      ['--no-owner', '--no-privileges', '--clean', '--if-exists', '-f', file, url],
+      { timeout: 10 * 60 * 1000 },
+    );
     log(`数据库已备份：${file}`);
     return file;
   } catch (error) {
@@ -104,12 +107,13 @@ function main() {
     log('代码已切换到目标版本');
 
     const hasLock = fs.existsSync(path.join(workbenchRoot, 'package-lock.json'));
-    // 有锁文件用 npm ci；没有锁文件降级 npm install
-    run('npm', hasLock ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'], {
+    // 没有 lockfile 时 npm ci 必定失败，退回 npm install；有 lockfile 仍用 ci 保证可复现
+    const installArgs = hasLock ? ['ci'] : ['install', '--no-audit', '--no-fund'];
+    run('npm', installArgs, {
       cwd: workbenchRoot,
       timeout: 30 * 60 * 1000,
     }).toString();
-    log('依赖安装完成');
+    log(`依赖安装完成（npm ${installArgs[0]}）`);
 
     run('npm', ['run', 'build:server'], { cwd: workbenchRoot, timeout: 20 * 60 * 1000 });
     run('npm', ['run', 'build:client'], { cwd: workbenchRoot, timeout: 20 * 60 * 1000 });

@@ -186,6 +186,59 @@ export interface AccountCreateRequest {
 
 export type AccountUpdateRequest = Partial<AccountCreateRequest>;
 
+// ========== 账号记忆卡（四层账号记忆：可编辑层） ==========
+
+export const ACCOUNT_MEMORY_CATEGORIES = ['strategy', 'preference', 'taboo', 'fact', 'diff_learning'] as const;
+export type AccountMemoryCategory = (typeof ACCOUNT_MEMORY_CATEGORIES)[number];
+export const ACCOUNT_MEMORY_CATEGORY_LABELS: Record<AccountMemoryCategory, string> = {
+  strategy: '阶段策略',
+  preference: '表达偏好',
+  taboo: '禁用话题或词',
+  fact: '业务事实补充',
+  diff_learning: '改稿沉淀',
+};
+
+export const ACCOUNT_MEMORY_STATUSES = ['pending', 'active', 'disabled'] as const;
+export type AccountMemoryStatus = (typeof ACCOUNT_MEMORY_STATUSES)[number];
+export const ACCOUNT_MEMORY_STATUS_LABELS: Record<AccountMemoryStatus, string> = {
+  pending: '待人工确认',
+  active: '生效中',
+  disabled: '已停用',
+};
+
+export const ACCOUNT_MEMORY_SOURCES = ['manual', 'script_diff', 'review'] as const;
+export type AccountMemorySource = (typeof ACCOUNT_MEMORY_SOURCES)[number];
+
+export interface AccountMemory {
+  id: string;
+  accountId: string;
+  category: AccountMemoryCategory;
+  content: string;
+  source: AccountMemorySource | string;
+  sourceId?: string | null;
+  status: AccountMemoryStatus;
+  pinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AccountMemoryListResponse {
+  items: AccountMemory[];
+}
+
+export interface AccountMemoryCreateRequest {
+  category: AccountMemoryCategory;
+  content: string;
+  pinned?: boolean;
+}
+
+export interface AccountMemoryUpdateRequest {
+  category?: AccountMemoryCategory;
+  content?: string;
+  pinned?: boolean;
+  status?: AccountMemoryStatus;
+}
+
 // ========== 客户信息 ==========
 
 export interface Client {
@@ -756,6 +809,45 @@ export interface TopicGenerateResponse {
 
 // ========== 脚本 ==========
 
+/** 五维去 AI 味评分（0-100，越低越像人写） */
+export interface ScriptQualityScores {
+  /** 句长方差（大字报/图集跳过并为 0） */
+  burstiness?: number;
+  /** 重复子串与雷同表达 */
+  perplexity?: number;
+  /** AI 偏好词与禁用句式命中 */
+  vocab?: number;
+  /** 破折号、提示语冒号、英文引号 */
+  punct?: number;
+  /** 显性逻辑连词与相邻句同构 */
+  logic?: number;
+}
+
+/** 脚本质检报告（写入 scripts.quality_report） */
+export interface ScriptQualityReport {
+  /** 综合 AI 味分（0-100，越低越像人写） */
+  composite?: number;
+  scores?: ScriptQualityScores;
+  bannedHits?: string[];
+  complianceHits?: string[];
+  suggestions?: string[];
+  needsRepair?: boolean;
+  /** 是否执行过定向修补 */
+  repaired?: boolean;
+  /** 修补稿是否被采纳 */
+  repairAdopted?: boolean;
+  repairRounds?: number;
+  beforeComposite?: number;
+  afterComposite?: number;
+  /** 最终采纳版本 */
+  adoptedVersion?: 'original' | 'repaired' | string;
+  maxRepairRounds?: number;
+  /** 质检阶段：generation 后台生成 / ai_edit AI 改稿 / final 审核定稿 */
+  stage?: string;
+  checkedAt?: string;
+  [key: string]: unknown;
+}
+
 export interface Script {
   id: string;
   topicId: string;
@@ -790,7 +882,13 @@ export interface Script {
     platform?: string | null;
     publishedAt?: string | null;
     syncedAt?: string;
+    /** 基础互动率 = (likes + comments + shares + collects) / plays */
+    interactionRate?: number;
   };
+  /** 结构化摘要（≤120 字，用于近 30 天滚动台账去重与防撞梗） */
+  summary?: string;
+  /** 五维去 AI 味质检报告（后台生成 / AI 改稿 / 审核定稿时写入） */
+  qualityReport?: ScriptQualityReport;
   status: WorkflowStatus | ScriptStatus;
   aiGenerated: boolean;
   createdAt: string;
@@ -883,9 +981,9 @@ export interface PublishItem {
   publishedTime?: string;
   status: 'draft' | 'pending_approval' | 'approved' | 'scheduled' | 'published' | 'failed';
   publishData?: PublishData;
-  /** 由本地执行队列任务自动回写时记录来源任务 id（用于日历去重） */
-  sourceTaskId?: string;
   createdAt: string;
+  /** 来源发布任务（本地执行队列主任务），用于日历去重 */
+  sourceTaskId?: string;
 }
 
 export interface PublishData {

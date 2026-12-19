@@ -609,6 +609,12 @@ export const scripts = pgTable("scripts", {
   performanceUpdatedAt: customTimestamptz("performance_updated_at", { precision: 3 }),
   status: varchar("status", { length: 50 }).notNull().default('pending'),
   aiGenerated: boolean("ai_generated").notNull().default(false),
+  /** AI 生成完成并定稿入库时的原始初稿快照（只写一次；人工编辑/AI 改稿不得覆盖） */
+  aiDraftContent: text("ai_draft_content"),
+  /** 结构化摘要（≤120 字，用于近 30 天滚动台账去重与防撞梗） */
+  summary: text("summary"),
+  /** 五维去 AI 味评分、命中项、是否触发修补、合规词提醒、最终采纳版本 */
+  qualityReport: jsonb("quality_report").notNull().default('{}'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -628,6 +634,32 @@ export const scripts = pgTable("scripts", {
     foreignColumns: [topics.id],
     name: "scripts_topic_id_fkey",
   }).onDelete("set null"),
+]);
+
+export const accountMemories = pgTable("account_memories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  /** strategy 阶段策略 / preference 表达偏好 / taboo 禁用话题或词 / fact 业务事实补充 / diff_learning 改稿沉淀 */
+  category: varchar("category", { length: 32 }).notNull(),
+  content: text("content").notNull(),
+  /** manual 人工新增 / script_diff 改稿沉淀 / review 复盘沉淀 */
+  source: varchar("source", { length: 32 }).notNull().default('manual'),
+  /** 可选，关联脚本 ID 或复盘 ID */
+  sourceId: uuid("source_id"),
+  /** pending 待人工确认 / active 生效中 / disabled 已停用 */
+  status: varchar("status", { length: 20 }).notNull().default('active'),
+  pinned: boolean("pinned").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_account_memories_account_status").on(table.accountId, table.status, table.pinned),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "account_memories_account_id_fkey",
+  }).onDelete("cascade"),
 ]);
 
 export const topics = pgTable("topics", {
@@ -1297,6 +1329,7 @@ export const publishTaskQueueTable = publishTaskQueue;
 export const reviewsTable = reviews;
 export const scriptsTable = scripts;
 export const topicsTable = topics;
+export const accountMemoriesTable = accountMemories;
 
 export const hotSourcesTable = hotSources;
 export const hotRunsTable = hotRuns;

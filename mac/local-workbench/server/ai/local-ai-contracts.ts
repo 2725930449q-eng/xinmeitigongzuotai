@@ -21,7 +21,7 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
     shape: { overview: 'string', business: 'string', targets: 'string', keyInfo: 'string', todoList: [{ item: 'string', priority: 'string' }] },
   },
   new_media_topic_generator_1: {
-    task: '你是新媒体选题策划。根据account_profile和operation_plan生成topic_count条候选选题，不是提取原文。选题可以提出创意，但不得编造客户事实、业绩、用户评价或实时热点。每条包含标题、内容方向、核心看点、推荐形式。recommendedFormat使用video_on_camera、image_carousel、material_montage、live_snippet、short_drama、knowledge_sharing之一。',
+    task: '你是新媒体选题策划。根据account_profile和operation_plan生成topic_count条候选选题，不是提取原文。选题可以提出创意，但不得编造客户事实、业绩、用户评价或实时热点。每条包含标题、内容方向、核心看点、推荐形式。recommendedFormat使用video_on_camera、image_carousel、material_montage、live_snippet、short_drama、knowledge_sharing之一。禁用宏观黑话（赋能/抓手/闭环/底层逻辑/赛道/破圈/风口/红利/方法论/matrix 等）、禁止三段式形容词标题和同质化营销情绪词（绝绝子/破防/震惊）；标题与 coreHook 必须落到具体数字、动作、反常识、冲突或决策问题。',
     shape: { topics: [{ title: 'string', contentDirection: 'string', coreHook: 'string', recommendedFormat: 'string' }] },
   },
   content_review_analysis_1: {
@@ -73,6 +73,10 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
   persona_topic_angles_1: {
     task: '根据一条人物事件，生成 5 个适合做短视频的选题角度。必须从这个事件本身长出来，不要泛泛讲道理；角度之间要有明显差异。每个角度给出标题（不超过 22 字）、开场钩子（一句口语，能直接念）、切入角度（一句话说明怎么讲）。不得编造事件中没有的事实、数字或结果。',
     shape: { angles: [{ title: 'string', hook: 'string', angle: 'string' }] },
+  },
+  account_memory_extractor_1: {
+    task: '你是账号改稿偏好提炼助手。输入是 AI 初稿（ai_draft）与运营审核终稿（final_draft），只做 Diff 规律提炼：找出运营在改稿中反复体现、可复用于后续同类内容的表达偏好、禁用内容或阶段策略，输出 memories 数组（最多 3 条，可以为空数组）。每条包含 category（只允许 preference / taboo / strategy）、content（不超过 60 字，必须是可复用的规则而不是单篇内容细节）、reason（不超过 40 字，说明从哪些修改判断）。如果只是改正错别字、只改数字或业务专名、或只是单篇内容的一次性调整，必须返回空数组。严禁编造，严禁记录具体客户隐私或单篇一次性细节。',
+    shape: { memories: [{ category: 'string', content: 'string', reason: 'string' }] },
   },
 };
 

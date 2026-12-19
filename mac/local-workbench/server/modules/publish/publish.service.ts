@@ -16,7 +16,7 @@ import type {
   PublishItem,
   PublishListResponse,
 } from '@shared/api.interface';
-import { accounts, publishItems, scripts } from '@server/database/schema';
+import { accounts, publishItems, publishTaskQueue, scripts } from '@server/database/schema';
 import { isCompletePublishData } from './publish-metrics';
 import {
   CreatePublishDto,
@@ -63,10 +63,13 @@ export class PublishService {
         sourceTaskId: publishItems.sourceTaskId,
         createdAt: publishItems.createdAt,
         scriptTitle: scripts.title,
+        // 来自发布任务（未关联脚本）的记录，用任务标题兜底，避免列表/日历标题为空
+        taskTitle: publishTaskQueue.title,
         accountName: accounts.accountName,
       })
       .from(publishItems)
       .leftJoin(scripts, eq(publishItems.scriptId, scripts.id))
+      .leftJoin(publishTaskQueue, eq(publishItems.sourceTaskId, publishTaskQueue.id))
       .leftJoin(accounts, eq(publishItems.accountId, accounts.id))
       .where(where)
       .orderBy(
@@ -79,7 +82,7 @@ export class PublishService {
     const items: PublishItem[] = rows.map((row) => ({
       id: row.id,
       scriptId: row.scriptId ?? '',
-      scriptTitle: row.scriptTitle ?? '',
+      scriptTitle: row.scriptTitle || row.taskTitle || '',
       topicId: row.topicId ?? '',
       accountId: row.accountId,
       accountName: row.accountName ?? '',
@@ -110,10 +113,12 @@ export class PublishService {
         sourceTaskId: publishItems.sourceTaskId,
         createdAt: publishItems.createdAt,
         scriptTitle: scripts.title,
+        taskTitle: publishTaskQueue.title,
         accountName: accounts.accountName,
       })
       .from(publishItems)
       .leftJoin(scripts, eq(publishItems.scriptId, scripts.id))
+      .leftJoin(publishTaskQueue, eq(publishItems.sourceTaskId, publishTaskQueue.id))
       .leftJoin(accounts, eq(publishItems.accountId, accounts.id))
       .where(eq(publishItems.id, id))
       .limit(1);
@@ -126,7 +131,7 @@ export class PublishService {
     return {
       id: row.id,
       scriptId: row.scriptId ?? '',
-      scriptTitle: row.scriptTitle ?? '',
+      scriptTitle: row.scriptTitle || row.taskTitle || '',
       topicId: row.topicId ?? '',
       accountId: row.accountId,
       accountName: row.accountName ?? '',

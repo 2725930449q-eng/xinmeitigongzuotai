@@ -106,11 +106,26 @@ const ScriptRecordsPage: React.FC = () => {
   const [aiEditOpen, setAiEditOpen] = useState(false);
   const [aiEditInstruction, setAiEditInstruction] = useState('');
 
-  // 筛选状态：与 URL 查询参数双向同步，进详情再返回时保持原样
+  // 筛选状态（与 URL 查询参数双向同步）
   const clientFilter = searchParams.get('client') ?? '';
   const accountFilter = searchParams.get('account') ?? '';
   const statusFilter = searchParams.get('status') ?? '';
   const searchKeyword = searchParams.get('keyword') ?? '';
+
+  const updateFilterParam = (key: string, value: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) {
+          next.set(key, value);
+        } else {
+          next.delete(key);
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
   const [selectedScriptIds, setSelectedScriptIds] = useState<string[]>([]);
 
   // 抽屉状态
@@ -170,29 +185,6 @@ const ScriptRecordsPage: React.FC = () => {
   const accounts: Account[] = accountsData?.items ?? [];
   const clients: Client[] = clientsData?.items ?? [];
 
-  // 更新筛选时写回 URL（replace 不污染浏览器前进/后退栈）
-  const updateFilter = (
-    key: 'client' | 'account' | 'status' | 'keyword',
-    value: string,
-  ) => {
-    const next = new URLSearchParams(searchParams);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    // 切换客户时：已选账号不属于新客户则自动清空，避免列表空得莫名其妙
-    if (key === 'client' && value) {
-      const currentAccount = next.get('account');
-      if (currentAccount) {
-        const acc = accounts.find((a: Account) => a.id === currentAccount);
-        if (!acc || acc.clientId !== value) next.delete('account');
-      }
-    }
-    setSearchParams(next, { replace: true });
-  };
-  const setClientFilter = (value: string) => updateFilter('client', value);
-  const setAccountFilter = (value: string) => updateFilter('account', value);
-  const setStatusFilter = (value: string) => updateFilter('status', value);
-  const setSearchKeyword = (value: string) => updateFilter('keyword', value);
-
   // 账号 → 客户 映射
   const accountClientMap = useMemo(() => {
     const map = new Map<string, Client>();
@@ -206,6 +198,33 @@ const ScriptRecordsPage: React.FC = () => {
     });
     return map;
   }, [accounts, clients]);
+
+  /**
+   * 切换客户时同步收拾账号筛选：
+   * 账号是按客户过滤后展示的，若 URL 里残留的账号不属于新客户，
+   * 列表会因为「账号 ID 存在 + 客户不匹配」直接变空，所以这里一并清掉。
+   */
+  const handleClientChange = (value: string) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value) {
+          next.set('client', value);
+        } else {
+          next.delete('client');
+        }
+        const currentAccount = next.get('account');
+        if (value && currentAccount) {
+          const account = accounts.find((acc: Account) => acc.id === currentAccount);
+          if (!account || account.clientId !== value) {
+            next.delete('account');
+          }
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   // 客户筛选后对应的账号 ID 列表
   const filteredAccountIdsByClient = useMemo(() => {
@@ -253,7 +272,6 @@ const ScriptRecordsPage: React.FC = () => {
     onSuccess: () => {
       toast.success('已提交后台创作，请在脚本记录查看进度');
       setGenerateOpen(false);
-      // 只移除「生成」相关参数，保留当前筛选
       setSearchParams(
         (prev) => {
           const next = new URLSearchParams(prev);
@@ -349,9 +367,8 @@ const ScriptRecordsPage: React.FC = () => {
   };
 
   const openDrawer = (script: Script) => {
-    // 带上来源路径与筛选串，详情页返回时可原样恢复
     navigate(`/scripts/records/${script.id}`, {
-      state: { fromPath: location.pathname, fromSearch: location.search },
+      state: { fromSearch: location.search },
     });
   };
 
@@ -499,7 +516,7 @@ const ScriptRecordsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 客户
               </Label>
-              <Select value={clientFilter} onValueChange={setClientFilter}>
+              <Select value={clientFilter} onValueChange={handleClientChange}>
                 <SelectTrigger size="sm" className="w-40">
                   <SelectValue placeholder="全部客户" />
                 </SelectTrigger>
@@ -519,7 +536,7 @@ const ScriptRecordsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 账号
               </Label>
-              <Select value={accountFilter} onValueChange={setAccountFilter}>
+              <Select value={accountFilter} onValueChange={(value) => updateFilterParam('account', value)}>
                 <SelectTrigger size="sm" className="w-36">
                   <SelectValue placeholder="全部账号" />
                 </SelectTrigger>
@@ -543,7 +560,7 @@ const ScriptRecordsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 状态
               </Label>
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <Select value={statusFilter} onValueChange={(value) => updateFilterParam('status', value)}>
                 <SelectTrigger size="sm" className="w-32">
                   <SelectValue placeholder="全部状态" />
                 </SelectTrigger>
@@ -565,7 +582,7 @@ const ScriptRecordsPage: React.FC = () => {
                 placeholder="搜索脚本标题..."
                 value={searchKeyword}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setSearchKeyword(e.target.value)
+                  updateFilterParam('keyword', e.target.value)
                 }
                 className="pl-9 h-9"
               />

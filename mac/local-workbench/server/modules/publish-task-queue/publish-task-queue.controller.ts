@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Body,
   Controller,
   Delete,
@@ -109,29 +108,6 @@ export class PublishTaskQueueController {
     return result;
   }
 
-  @Post('dashboard-session')
-  async openDashboardSession(
-    @Body() body: { accountId?: string; platform?: string },
-  ) {
-    if (!body?.accountId || !body?.platform) {
-      throw new BadRequestException('请指定账号和平台');
-    }
-    if (body.platform !== 'douyin' && body.platform !== 'shipinhao') {
-      throw new BadRequestException('平台参数不合法');
-    }
-    const result = openAccountDashboard(body.accountId, body.platform);
-    if (!result.running) {
-      // 被占用属于可预期冲突，返回 409 让前端直接展示原因
-      if (result.error && result.error.includes('占用')) {
-        throw new ConflictException(result.error);
-      }
-      throw new ServiceUnavailableException(
-        result.error || '未能打开后台窗口，请在「账号登录态」页点「环境自检」查看详情。',
-      );
-    }
-    return result;
-  }
-
   @Post('login-session/clear')
   async clearLoginSession(
     @Body() body: { accountId?: string; platform?: string },
@@ -140,6 +116,31 @@ export class PublishTaskQueueController {
       throw new BadRequestException('请指定账号和平台');
     }
     return this.publishTaskQueueService.clearLoginSession(body.accountId, body.platform);
+  }
+
+  @Post('dashboard-session')
+  async startDashboardSession(
+    @Body() body: { accountId?: string; platform?: string },
+  ) {
+    const accountId = body?.accountId?.trim();
+    const platform = body?.platform?.trim();
+    if (!accountId || !platform) {
+      throw new BadRequestException('请指定账号和平台');
+    }
+    if (!/^[0-9a-fA-F-]{8,64}$/.test(accountId)) {
+      throw new BadRequestException('账号 ID 格式不合法');
+    }
+    if (!['douyin', 'shipinhao'].includes(platform)) {
+      throw new BadRequestException('不支持的平台，仅支持 douyin 或 shipinhao');
+    }
+    const result = openAccountDashboard(accountId, platform);
+    if (!result.running) {
+      throw new ServiceUnavailableException(
+        result.error ||
+          '未能打开平台后台浏览器：发布代理不可用，请在「账号登录态」页点「环境自检」查看详情。',
+      );
+    }
+    return result;
   }
 
   @Get(':id')

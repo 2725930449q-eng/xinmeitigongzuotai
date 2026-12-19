@@ -20,6 +20,8 @@ import type {
 } from '@shared/api.interface';
 import { isContentFormat } from '@shared/api.interface';
 import { CreateTopicDto, UpdateTopicDto, TopicQueryDto, GenerateTopicDto } from './topics.dto';
+import { AccountMemoryService } from '../account-memory/account-memory.service';
+import { analyzeTopicBatchQuality } from '../scripts/quality-checker';
 
 const TOPIC_GENERATOR_PLUGIN_ID = 'new_media_topic_generator_1';
 
@@ -44,7 +46,9 @@ export class TopicsService {
     private readonly capabilityService: CapabilityService,
       @Inject(WritingMethodsService)
     private readonly writingMethods: WritingMethodsService,
-) {}
+    @Inject(AccountMemoryService)
+    private readonly accountMemory: AccountMemoryService,
+  ) {}
 
   async list(query: TopicQueryDto): Promise<TopicListResponse> {
     // 历史数据兼容：已有脚本的选题自动标记为 scripted，避免继续出现在选题库或创作候选中。
@@ -419,7 +423,23 @@ export class TopicsService {
       );
     }
 
-    const operationPlanWithSearch = `${operationPlan}${directionBrief}${libraryBrief}${
+    // 四层账号记忆（事实底座 / 近30天台账 / 复盘沉淀 / 可编辑记忆卡），失败降级为空
+    let accountMemoryContext = '';
+    try {
+      accountMemoryContext = await this.accountMemory.buildContext(accountId, { mode: 'topic' });
+      if (accountMemoryContext) {
+        this.logger.log(`选题注入账号记忆上下文：${accountMemoryContext.length} 字`);
+      }
+    } catch (error) {
+      this.logger.warn(
+        `读取账号记忆失败（选题按无记忆生成）：${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    const memoryBrief = accountMemoryContext
+      ? `\n\n【账号记忆（事实底座 / 近30天台账 / 复盘沉淀 / 可编辑记忆卡；据此避免重复与违背禁忌）】\n${accountMemoryContext}`
+      : '';
+
+    const operationPlanWithSearch = `${operationPlan}${directionBrief}${libraryBrief}${memoryBrief}${
       methodContext ? `\n\n${methodContext}` : ''
     }${radarBrief}\n\n【联网参考（需核验，优先使用近 90 天的信息）】\n${webSearch}\n\n【时效要求】\n选题必须结合最近 3 个月的行业动态、政策或案例；不要用 2 年前的旧闻当新趋势。如果只找到旧信息，就做“常青型”选题，不要硬蹭过时热点。`;
 
@@ -461,8 +481,52 @@ export class TopicsService {
       throw new BadRequestException('AI 返回的选题全部与选题库或本批次重复，请更换选题方向后重试');
     }
 
+    // 5. 批量质检（黑话/AI 偏好词、同批前 4 字雷同开头）：命中时最多 1 次轻量定向补强
+    let finalTopics = filteredTopics;
+    const batchQuality = analyzeTopicBatchQuality(filteredTopics);
+    if (batchQuality.needsRewrite) {
+      this.logger.warn(`选题批量质检命中：${batchQuality.issues.join('；')}`);
+      try {
+        const correctionBrief = `\n\n【质检修正（定向重写）】\n上一批选题存在以下问题：${batchQuality.issues.join('；')}。\n请在保持原选题方向和数量（共 ${topicCount} 条）的前提下定向修正：黑话/AI 词换成具体说法；开头雷同的换切入角度；标题与 coreHook 必须落到具体数字、动作、反常识、冲突或决策问题；不得与选题库已有标题或本批其他标题重复。`;
+        const retry = (await this.capabilityService
+          .load(TOPIC_GENERATOR_PLUGIN_ID)
+          .call('textToJson', {
+            account_profile: accountProfile,
+            operation_plan: `${operationPlanWithSearch}${correctionBrief}`,
+            topic_count: String(topicCount),
+            topic_direction: topicDirection,
+            temperature: 0.85,
+          })) as TopicGeneratorOutput;
+        const retryKeys = new Set<string>();
+        const retryFiltered = (retry.topics ?? []).filter((topic) => {
+          const key = this.normalizeTopicTitle(topic?.title ?? '');
+          if (!key || existingTitleKeys.has(key) || retryKeys.has(key)) return false;
+          retryKeys.add(key);
+          return true;
+        });
+        if (retryFiltered.length > 0) {
+          const retryQuality = analyzeTopicBatchQuality(retryFiltered);
+          if (
+            !retryQuality.needsRewrite ||
+            retryQuality.issues.length < batchQuality.issues.length
+          ) {
+            finalTopics = retryFiltered;
+            this.logger.log(
+              `选题定向补强采纳：原 ${filteredTopics.length} 条 → 修正后 ${retryFiltered.length} 条（问题 ${batchQuality.issues.length} → ${retryQuality.issues.length}）`,
+            );
+          }
+        }
+      } catch (error) {
+        this.logger.warn(
+          `选题定向补强失败，保留原合格结果：${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    } else {
+      this.logger.log('选题批量质检通过：无黑话、无雷同开头');
+    }
+
     const now = Date.now();
-    const values = filteredTopics.map((t, i: number) => {
+    const values = finalTopics.map((t, i: number) => {
       const contentFormat = this.mapContentFormat(t.recommendedFormat);
       const coreHook = this.mergeCoreHook(t.contentDirection, t.coreHook);
       const publishDate = new Date(now + (i + 1) * 24 * 60 * 60 * 1000);

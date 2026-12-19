@@ -8,8 +8,17 @@ AGENT="$ROOT/local-agent-working"
 RUN_DIR="$ROOT/.run"
 mkdir -p "$RUN_DIR" "$WORKBENCH/logs" "$AGENT/logs"
 
-NODE_BIN="$(command -v node)"
-[ -z "$NODE_BIN" ] && { echo "找不到 node，请先 brew install node"; exit 1; }
+NODE_BIN="$(command -v node 2>/dev/null || true)"
+# 启动器/launchd 的 PATH 里可能没有 node，回退到常见安装位置
+if [ -z "$NODE_BIN" ]; then
+  for c in "$HOME/.workbuddy/binaries/node/versions"/*/bin/node "/opt/homebrew/bin/node" "/usr/local/bin/node"; do
+    [ -x "$c" ] && { NODE_BIN="$c"; break; }
+  done
+fi
+[ -z "$NODE_BIN" ] && { echo "找不到 node，请先安装 Node 20+"; exit 1; }
+
+# 本机使用 .runtime/pg 下的随包 PostgreSQL，先确保数据库在跑
+bash "$ROOT/scripts-mac/start-postgres.sh" || { echo "数据库没起来，已停止"; exit 1; }
 
 start_one() {
   local name="$1" workdir="$2" script="$3" logfile="$4"
@@ -21,7 +30,14 @@ start_one() {
   fi
 
   cd "$workdir"
-  nohup "$NODE_BIN" "$script" >> "$logfile" 2>&1 &
+  # setsid：让服务独立成新会话，脱离启动器/终端的进程组，
+  # 否则启动器一退出，系统会把整个进程组连带结束。
+  if [ -x /usr/bin/perl ]; then
+    /usr/bin/perl -e 'use POSIX qw(setsid); setsid(); exec @ARGV; exit 1' \
+      "$NODE_BIN" "$script" >> "$logfile" 2>&1 &
+  else
+    nohup "$NODE_BIN" "$script" >> "$logfile" 2>&1 &
+  fi
   echo $! > "$pidfile"
   echo "· $name 已启动（PID $!），日志：$logfile"
 }

@@ -92,20 +92,18 @@ const TopicDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  // 列表页跳过来时带着原查询串，返回时原样还原筛选
+  const fromState = (location.state ?? {}) as { fromPath?: string; fromSearch?: string };
+  const goBack = () => {
+    if (fromState.fromPath) {
+      navigate(`${fromState.fromPath}${fromState.fromSearch ?? ''}`);
+      return;
+    }
+    navigate(-1);
+  };
   const queryClient = useQueryClient();
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
-
-  // 返回列表：优先回到带筛选参数的来源地址；直接刷新详情页则安全回退
-  const goBack = () => {
-    const from = location.state as { fromPath?: string; fromSearch?: string } | null;
-    if (from?.fromPath) {
-      navigate(`${from.fromPath}${from.fromSearch || ''}`);
-      return;
-    }
-    if (window.history.length > 1) navigate(-1);
-    else navigate('/topics');
-  };
 
   // 表单状态
   const [formContentPlanId, setFormContentPlanId] = useState('');

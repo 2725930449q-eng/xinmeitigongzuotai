@@ -10,6 +10,7 @@ import { HealthController } from './health.controller';
 import { ViewModule } from './modules/view/view.module';
 import { FeishuConfigModule } from './modules/feishu-config/feishu-config.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
+import { AccountMemoryModule } from './modules/account-memory/account-memory.module';
 import { ClientsModule } from './modules/clients/clients.module';
 import { PlansModule } from './modules/plans/plans.module';
 import { ContentPlansModule } from './modules/content-plans/content-plans.module';
@@ -42,6 +43,7 @@ import { LocalOnlyGuard } from './common/local-only.guard';
     FeishuConfigModule,
     DashboardModule,
     AccountsModule,
+    AccountMemoryModule,
     ClientsModule,
     PlansModule,
     ContentPlansModule,

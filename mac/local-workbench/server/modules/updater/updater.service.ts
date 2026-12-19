@@ -41,8 +41,8 @@ export class UpdaterService {
   private readonly logger = new Logger(UpdaterService.name);
   private cachedLatest = '';
   private checkedAt: string | null = null;
-  /** 内存互斥锁：防止前端连点触发并发升级 */
-  private upgradingLock = false;
+  /** 升级互斥标记：防止连点触发并发升级 */
+  private upgradingInProgress = false;
 
   /** 工作台目录（local-workbench） */
   private workbenchRoot(): string {
@@ -158,11 +158,11 @@ export class UpdaterService {
   }
 
   async upgrade(): Promise<UpdaterStatus> {
-    // 审计：连点「立即升级」时只允许一个升级流程
-    if (this.upgradingLock) {
+    // 内存互斥：连点「立即升级」时只允许第一个请求继续
+    if (this.upgradingInProgress) {
       return { ...(await this.status()), message: '已经有一个升级在进行中' };
     }
-    this.upgradingLock = true;
+    this.upgradingInProgress = true;
     try {
       const repo = this.repoRoot();
       if (!repo) {
@@ -200,12 +200,8 @@ export class UpdaterService {
         upgrading: true,
         message: `正在升级到 v${status.latestVersion}（服务将在完成后自动重启）`,
       };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`发起升级失败：${message}`);
-      return { ...(await this.status()), message: `发起升级失败：${message}` };
     } finally {
-      this.upgradingLock = false;
+      this.upgradingInProgress = false;
     }
   }
 }

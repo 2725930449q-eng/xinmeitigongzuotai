@@ -57,15 +57,11 @@ const TEMPLATES: Record<string, Omit<Draft, 'id' | 'hasApiKey'>> = {
 
 function errorMessage(error: unknown) {
   if (isAxiosError(error)) {
-    // 后端统一异常格式：{ error: { code, message } }；优先展示具体校验原因
     const data = error.response?.data as
-      | { message?: string; error?: { message?: string } }
+      | { error?: { message?: string }; message?: string }
       | undefined;
     const message = data?.error?.message || data?.message;
     if (typeof message === 'string' && message.trim()) return message;
-    // 有 HTTP 响应但没解析出 message：说明后端在，只是报错，别误导成「后端未启动」
-    if (error.response) return `请求失败（HTTP ${error.response.status}）`;
-    if (error.code === 'ECONNABORTED') return '请求超时，请稍后重试。';
   }
   return '请求失败，请确认本地后端已启动。';
 }

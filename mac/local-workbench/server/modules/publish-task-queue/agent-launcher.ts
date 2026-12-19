@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
 
 import {
   agentRoot,
@@ -122,92 +121,61 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
   }
 }
 
+const ACCOUNT_ID_PATTERN = /^[0-9a-fA-F-]{8,64}$/;
+const ALLOWED_DASHBOARD_PLATFORMS = new Set(['douyin', 'shipinhao', 'sph']);
 
-/** 判断 Chromium 单实例锁归属：none / active / stale */
-export function profileLockState(profileDir: string): 'none' | 'active' | 'stale' {
-  const lock = join(profileDir, 'SingletonLock');
-  let raw = '';
-  try {
-    const stat = fs.lstatSync(lock);
-    if (stat.isSymbolicLink()) raw = fs.readlinkSync(lock);
-    else raw = fs.readFileSync(lock, 'utf8').trim();
-  } catch {
-    return 'none';
-  }
-  const match = /^(.*)-(\d+)$/.exec(raw);
-  if (!match) return 'stale';
-  const [, host, pidText] = match;
-  if (host && host !== hostname()) return 'stale';
-  return isAlive(Number(pidText)) ? 'active' : 'stale';
-}
-
-/** 清理失效锁文件（只删 Chromium 锁，不动 Cookie/登录数据） */
-export function clearProfileLocks(profileDir: string): void {
-  for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile']) {
-    try {
-      fs.rmSync(join(profileDir, name), { force: true });
-    } catch {
-      // 清理失败交给 Python 再试
-    }
-  }
-}
-
-/**
- * 用账号独立浏览器配置打开平台后台（抖音创作者中心 / 视频号助手）。
- * 同一 profile 已被占用时直接拒绝，避免两个 Chromium 抢目录踢掉登录态。
- */
+/** 用指定账号+平台的独立 profile 打开对应平台创作者后台（不自动关闭）。 */
 export function openAccountDashboard(accountId: string, platform: string): AgentStatus {
-  if (!/^[0-9a-fA-F-]{8,64}$/.test(accountId)) {
-    return { running: false, error: '账号 ID 不合法' };
+  if (!ACCOUNT_ID_PATTERN.test(accountId)) {
+    const error = '账号 ID 不合法';
+    logLoginFailure(`打开后台失败：${error}（account=${accountId}）`);
+    return { running: false, error };
   }
-  if (platform !== 'douyin' && platform !== 'shipinhao') {
-    return { running: false, error: '平台参数不合法' };
+  if (!ALLOWED_DASHBOARD_PLATFORMS.has(platform)) {
+    const error = `不支持的平台：${platform}`;
+    logLoginFailure(`打开后台失败：${error}（account=${accountId}）`);
+    return { running: false, error };
   }
+
   const root = agentRoot();
   const pythonInfo = resolveAgentPython();
   if (!pythonInfo.path) {
-    return {
-      running: false,
-      error: '未找到发布代理的 Python 运行环境，请先在「账号登录态」页点「环境自检」查看详情。',
-    };
+    const error =
+      '未找到发布代理的 Python 运行环境（源码部署需要 local-agent-working/venv，便携版需要包内 python/python.exe）。' +
+      '请在「账号登录态」页点「环境自检」查看详情。';
+    logLoginFailure(error);
+    return { running: false, error };
   }
-
-  // 与 local_agent.py 的 _profile_dir 保持一致：视频号内部平台名是 sph
-  const internalPlatform = platform === 'shipinhao' ? 'sph' : 'douyin';
-  const safeAccount = accountId.replace(/[/\\]/g, '_');
-  const profileDir = join(root, 'browser_profiles', safeAccount, internalPlatform);
-  const lockState = profileLockState(profileDir);
-  if (lockState === 'active') {
-    return {
-      running: false,
-      error: '该账号的后台窗口或发布任务正在使用浏览器配置，请先关闭已打开的窗口或等待任务完成后再试。',
-    };
-  }
-  if (lockState === 'stale') clearProfileLocks(profileDir);
 
   const tmpDir = join(root, 'logs', 'tmp');
   try {
     mkdirSync(tmpDir, { recursive: true });
   } catch {
-    // ignore
+    // 已存在
   }
-  const logFile = join(root, 'logs', 'dashboard-session.log');
-  logLoginFailure(`打开后台：account=${accountId} platform=${platform} python=${pythonInfo.path}（${pythonInfo.source}）`);
+  const loginLog = join(root, 'logs', 'login-session.log');
+  logLoginFailure(
+    `打开后台：account=${accountId} platform=${platform} python=${pythonInfo.path}（${pythonInfo.source}）`,
+  );
+
+  let logFd: number | undefined;
   try {
+    logFd = fs.openSync(loginLog, 'a');
     const child = spawn(
       pythonInfo.path,
       [
         '-u',
         'local_agent.py',
         '--open-dashboard',
+        '--login-account',
         accountId,
-        '--dashboard-platform',
-        internalPlatform,
+        '--login-platform',
+        platform,
       ],
       {
         cwd: root,
         detached: true,
-        stdio: ['ignore', fs.openSync(logFile, 'a'), fs.openSync(logFile, 'a')],
+        stdio: ['ignore', logFd, logFd],
         windowsHide: true,
         env: {
           ...process.env,
@@ -223,9 +191,17 @@ export function openAccountDashboard(accountId: string, platform: string): Agent
     child.unref();
     return { running: true, pid: child.pid };
   } catch (error) {
-    const message = `打开后台窗口失败：${error instanceof Error ? error.message : String(error)}`;
+    const message = `拉起后台浏览器失败：${error instanceof Error ? error.message : String(error)}`;
     logLoginFailure(message);
     return { running: false, error: message };
+  } finally {
+    if (logFd !== undefined) {
+      try {
+        fs.closeSync(logFd);
+      } catch {
+        // 忽略关闭日志句柄失败
+      }
+    }
   }
 }
 

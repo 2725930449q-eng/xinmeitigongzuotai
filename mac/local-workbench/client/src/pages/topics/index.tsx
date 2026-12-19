@@ -124,11 +124,12 @@ const statusOptions: WorkflowStatus[] = [
 const TopicsPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
   const isLibraryPage = location.pathname === '/topics/library';
   const queryClient = useQueryClient();
 
-  // 筛选状态：与 URL 查询参数双向同步，进详情再返回时保持原样
+  // 筛选状态（与 URL 查询参数双向同步，刷新/从详情返回都保留筛选）
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const contentPlanId = searchParams.get('plan') ?? '';
   const accountId = searchParams.get('account') ?? '';
   const contentFormat = searchParams.get('format') ?? '';
@@ -202,38 +203,36 @@ const TopicsPage: React.FC = () => {
   const generationPlans = contentPlans.filter((plan) => !genAccountId || plan.accountId === genAccountId);
   const allTopics: Topic[] = topicsData?.items ?? [];
 
-  // 顶部筛选：账号变化时同步过滤可选规划，并校验已选规划是否仍属于该账号
-  const filterPlans = accountId
-    ? contentPlans.filter((plan: ContentPlan) => plan.accountId === accountId)
-    : contentPlans;
-  const updateFilter = (
-    key: 'plan' | 'account' | 'format' | 'status' | 'keyword',
-    value: string,
-  ) => {
-    const next = new URLSearchParams(searchParams);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key === 'account') {
-      const planId = next.get('plan');
-      if (planId) {
-        const plan = contentPlans.find((p: ContentPlan) => p.id === planId);
-        if (!plan || (value && plan.accountId !== value)) next.delete('plan');
-      }
-    }
-    if (key === 'plan' && value) {
-      const plan = contentPlans.find((p: ContentPlan) => p.id === value);
-      const currentAccount = next.get('account');
-      if (plan?.accountId && currentAccount && plan.accountId !== currentAccount) {
-        next.delete('account');
-      }
-    }
-    setSearchParams(next, { replace: true });
+  // 筛选写回 URL：replace 保证翻页/切筛选不污染浏览器历史
+  const updateFilterParams = (updates: Record<string, string>) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(updates).forEach(([key, value]) => {
+          if (value) {
+            next.set(key, value);
+          } else {
+            next.delete(key);
+          }
+        });
+        return next;
+      },
+      { replace: true },
+    );
   };
-  const setContentPlanId = (value: string) => updateFilter('plan', value);
-  const setAccountId = (value: string) => updateFilter('account', value);
-  const setContentFormat = (value: string) => updateFilter('format', value);
-  const setStatus = (value: string) => updateFilter('status', value);
-  const setKeyword = (value: string) => updateFilter('keyword', value);
+
+  // 切换账号时，若已选内容规划不属于该账号，一并清空规划筛选，避免组合必然为空
+  const handleAccountChange = (value: string) => {
+    const plan = contentPlans.find((p: ContentPlan) => p.id === contentPlanId);
+    const planMismatch = Boolean(value && plan && plan.accountId !== value);
+    updateFilterParams(planMismatch ? { account: value, plan: '' } : { account: value });
+  };
+
+  // 内容规划下拉：选了账号就只列该账号的规划，与账号筛选保持兼容
+  const filterPlans: ContentPlan[] = useMemo(
+    () => (accountId ? contentPlans.filter((p: ContentPlan) => p.accountId === accountId) : contentPlans),
+    [contentPlans, accountId],
+  );
 
   // 客户端过滤：内容形式（API 不支持该筛选参数）
   const topics: Topic[] = useMemo(() => {
@@ -577,7 +576,7 @@ const TopicsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 内容规划
               </Label>
-              <Select value={contentPlanId} onValueChange={setContentPlanId}>
+              <Select value={contentPlanId} onValueChange={(value: string) => updateFilterParams({ plan: value })}>
                 <SelectTrigger size="sm" className="w-44">
                   <SelectValue placeholder="全部规划" />
                 </SelectTrigger>
@@ -597,7 +596,7 @@ const TopicsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 账号
               </Label>
-              <Select value={accountId} onValueChange={setAccountId}>
+              <Select value={accountId} onValueChange={handleAccountChange}>
                 <SelectTrigger size="sm" className="w-36">
                   <SelectValue placeholder="全部账号" />
                 </SelectTrigger>
@@ -617,7 +616,7 @@ const TopicsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 内容形式
               </Label>
-              <Select value={contentFormat} onValueChange={setContentFormat}>
+              <Select value={contentFormat} onValueChange={(value: string) => updateFilterParams({ format: value })}>
                 <SelectTrigger size="sm" className="w-32">
                   <SelectValue placeholder="全部形式" />
                 </SelectTrigger>
@@ -637,7 +636,7 @@ const TopicsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 状态
               </Label>
-              <Select value={status} onValueChange={setStatus}>
+              <Select value={status} onValueChange={(value: string) => updateFilterParams({ status: value })}>
                 <SelectTrigger size="sm" className="w-28">
                   <SelectValue placeholder="全部状态" />
                 </SelectTrigger>
@@ -659,7 +658,7 @@ const TopicsPage: React.FC = () => {
                 placeholder="搜索选题标题..."
                 value={keyword}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setKeyword(e.target.value)
+                  updateFilterParams({ keyword: e.target.value })
                 }
                 className="pl-9 h-9"
               />

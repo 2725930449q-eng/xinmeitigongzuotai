@@ -124,7 +124,7 @@ else
   DB_URL="postgresql://postgres:$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$PGPASS")@127.0.0.1:5432/$DB_NAME"
 fi
 
-note "数据库 $DB_NAME 就绪（用户 $DB_USER）"
+note "数据库 $DB_NAME 就绪（用户 ${DB_USER}）"
 
 say "3/5 写入 local-workbench/.env.local"
 ENV_FILE="$WORKBENCH/.env.local"

@@ -119,8 +119,7 @@ export async function startLoginSession(body: {
   return res.data;
 }
 
-/** 打开该账号对应平台的后台窗口（抖音创作者中心 / 视频号助手） */
-export async function openAccountDashboard(body: {
+export async function openDashboardSession(body: {
   accountId: string;
   platform: string;
 }): Promise<{ running: boolean; pid?: number; error?: string }> {

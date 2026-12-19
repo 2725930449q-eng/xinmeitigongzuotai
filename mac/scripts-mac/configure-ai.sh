@@ -32,5 +32,5 @@ Path(target).write_text(
 PY
 
 chmod 600 "$TARGET" 2>/dev/null || true
-echo "已写入 $TARGET（模型 $MODEL）"
+echo "已写入 ${TARGET}（模型 ${MODEL}）"
 echo "如果服务已在运行，需要重启一次：bash scripts-mac/stop-all.sh && bash scripts-mac/start-all.sh"

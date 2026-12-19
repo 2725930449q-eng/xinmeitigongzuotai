@@ -1,194 +1,236 @@
 #!/usr/bin/env python3
-"""良策新媒体工作台 · macOS 干净分发包打包脚本（脱敏）
+# -*- coding: utf-8 -*-
+"""
+良策新媒体工作台 · macOS 分发包打包脚本（维护者用）
+
+作用：从当前部署目录生成一个「干净、可直接发给别人」的 ZIP。
+     不包含：node_modules / venv / 数据库集群 / 日志 / 密钥 / .env.local / 源码地图，
+     包含：程序源码 + dist 构建产物 + 随包 PostgreSQL + 部署脚本 + 文档。
 
 用法：
-    python3 scripts-mac/package-mac.py --out ~/Desktop
+    python3 scripts-mac/package-mac.py            # 输出到 ~/Desktop
+    python3 scripts-mac/package-mac.py --out DIR  # 输出到指定目录
 
-做什么：
-  1. 把 local-workbench、local-agent-working、scripts-mac 和部署文档打进一个 zip
-  2. 排除数据库配置/数据、登录态、依赖、日志、本地任务库等不该分发的内容
-  3. 打包后做一次密钥/敏感文件扫描，打印清单、大小与 SHA256
-
-注意：本脚本只做打包，不会启动/停止任何服务，也不会改源码。
+产物：<out>/良策新媒体工作台-v<版本>-Mac.zip 与同名 .sha256
 """
+
 import argparse
 import hashlib
-import re
+import os
+import shutil
 import sys
+import tempfile
+import time
 import zipfile
-from datetime import datetime
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent  # 部署根目录（含 local-workbench 等）
+ROOT = Path(__file__).resolve().parent.parent
+VERSION_FILE = ROOT / "local-workbench" / "VERSION"
 
-# 目录级排除（任意层级命中即跳过）
-EXCLUDE_DIR_NAMES = {
-    "node_modules",
-    "dist",
-    "data",
-    "logs",
-    "venv",
-    ".venv",
-    "browser_profiles",
-    "__pycache__",
-    ".git",
+# 目录级排除（相对 ROOT，前缀匹配）
+EXCLUDE_DIRS = [
+    "local-workbench/node_modules",
+    "local-workbench/data",
+    "local-workbench/logs",
+    "local-workbench/docs",
+    "local-workbench/.githooks",
+    "local-agent-working/venv",
+    "local-agent-working/browser_profiles",
+    "local-agent-working/logs",
+    "local-agent-working/__pycache__",
     ".run",
-    ".spark",
-    "pip-build-tracker",
-    "pip-ephem-wheel-cache",
-    "pip-install",
-    "tmp",
-}
-EXCLUDE_DIR_PREFIXES = ("pip-",)
-# 文件级排除
-EXCLUDE_FILE_NAMES = {
-    ".env.local",
-    ".env",
-    "tasks.db",
-    ".DS_Store",
-    "hot-collector-token.txt",
-    "ai-settings.json",
-    "asr-settings.json",
-    "db-push.log",
-    "db-push-utf8.log",
-    "localtest.txt",
-}
-EXCLUDE_FILE_SUFFIXES = (".log", ".tsbuildinfo", ".pyc", ".pid")
-# 敏感内容扫描（命中即拒绝打包）
-SECRET_PATTERNS = [
-    (re.compile(r"sk-[A-Za-z0-9]{20,}"), "疑似 OpenAI/DeepSeek Key"),
-    (re.compile(r"postgres(?:ql)?://[^\s:/]+:[^@\s/]+@"), "含密码的数据库连接串"),
-    (re.compile(r"BEGIN (?:RSA |OPENSSH )?PRIVATE KEY"), "私钥"),
-    (re.compile(r"(?i)(api[_-]?key|secret)[\"']?\s*[:=]\s*[\"'][A-Za-z0-9_\-]{20,}[\"']"), "疑似硬编码密钥"),
+    ".git",
+    ".runtime/node",
+    "logs",
+    "docs-新版本",
+    "__pycache__",
+    "tests",
 ]
 
+# 文件名/后缀排除
+EXCLUDE_NAMES = {
+    ".DS_Store", ".env.local", ".dbpass", "tasks.db", ".gitkeep",
+    "AGENTS.md", "LOCAL_DEVELOPMENT.md", "pnpm-lock.yaml", "start-local.cmd",
+    "package-mac.py",
+    # 旧文档：内容与当前单端口生产模式不一致，避免误导
+    "AI-DEPLOY.md", "DEPLOY-MAC.md", "MAC-TROUBLESHOOTING.md",
+    "使用说明.md", "部署卡点与优化.md",
+}
+EXCLUDE_SUFFIXES = (".map", ".tsbuildinfo", ".pyc", ".cmd", ".ps1", ".vbs", ".log", ".bak")
 
-def should_skip_dir(rel: Path) -> bool:
-    for part in rel.parts:
-        if part in EXCLUDE_DIR_NAMES or any(part.startswith(p) for p in EXCLUDE_DIR_PREFIXES):
+# 隐藏项：除这些以外一律不带（避免 .env.local / .dbpass 泄漏）
+ALLOWED_DOTFILES = {
+    ".npmrc", ".env.example", ".prettierrc", ".stylelintrc.js", ".runtime",
+}
+
+# 不再使用、且会误导的旧脚本（不属于当前单端口生产形态）
+LEGACY_SCRIPTS = {
+    "deploy.sh", "setup.sh", "start-all.sh", "stop-all.sh", "stop-everything.sh",
+    "configure-ai.sh", "restore-db.sh", "create-desktop-shortcut.sh",
+    "make-launcher.sh", "install-autostart.sh", "uninstall-autostart.sh",
+}
+
+# 根目录白名单（只打包这些顶层项）
+ROOT_ALLOW = {
+    "scripts-mac", "local-workbench", "local-agent-working", ".runtime",
+    "一键部署.command", "启动工作台.command", "停止工作台.command",
+    "部署指南-AI必看.md", "MAC-使用说明.md",
+}
+
+
+def excluded(rel: Path, is_dir: bool) -> bool:
+    parts = rel.as_posix()
+    for d in EXCLUDE_DIRS:
+        if parts == d or parts.startswith(d + "/"):
             return True
+    name = rel.name
+    if name == "__pycache__":
+        return True
+    if name.startswith(".") and name not in ALLOWED_DOTFILES:
+        return True
+    if is_dir:
+        return False
+    if name in EXCLUDE_NAMES:
+        return True
+    if name.endswith(EXCLUDE_SUFFIXES):
+        return True
+    if rel.parent.name == "scripts-mac" and name in LEGACY_SCRIPTS:
+        return True
     return False
 
 
-def should_skip_file(rel: Path) -> bool:
-    name = rel.name
-    if name in EXCLUDE_FILE_NAMES:
-        return True
-    if name.startswith(".env") and name != ".env.example":
-        return True
-    return name.endswith(EXCLUDE_FILE_SUFFIXES)
-
-
-def collect_files() -> tuple[list[tuple[Path, str]], list[str]]:
-    """返回 (待打包文件列表[(绝对路径, 包内相对路径)], 打包说明)。"""
-    targets = [
-        ("local-workbench", ROOT / "local-workbench", True),
-        ("local-agent-working", ROOT / "local-agent-working", True),
-        ("scripts-mac", ROOT / "scripts-mac", True),
-    ]
-    files: list[tuple[Path, str]] = []
-    notes: list[str] = []
-    for arc_base, base_dir, _ in targets:
-        if not base_dir.exists():
-            notes.append(f"跳过不存在的目录：{arc_base}")
-            continue
-        for path in sorted(base_dir.rglob("*")):
-            if not path.is_file():
+def copy_tree(src: Path, dst: Path, stats: dict) -> None:
+    """递归复制，保留权限位；符号链接按链接复制（zip 里存成 symlink 条目）。"""
+    for entry in sorted(os.scandir(src), key=lambda e: e.name):
+        s = Path(entry.path)
+        rel = s.relative_to(ROOT)
+        d = dst / entry.name
+        if entry.is_dir(follow_symlinks=False):
+            if excluded(rel, True):
                 continue
-            rel = path.relative_to(base_dir)
-            if should_skip_dir(rel) or should_skip_file(rel):
+            d.mkdir(parents=True, exist_ok=True)
+            copy_tree(s, d, stats)
+            continue
+        if excluded(rel, False):
+            continue
+        if entry.is_symlink():
+            if not s.exists():
                 continue
-            files.append((path, f"{arc_base}/{rel.as_posix()}"))
-
-    # 部署文档 / 一键部署脚本（根目录）
-    for name in (
-        "DEPLOY-MAC.md",
-        "MAC-使用说明.md",
-        "MAC-TROUBLESHOOTING.md",
-        "AI-DEPLOY.md",
-        "一键部署.command",
-    ):
-        src = ROOT / name
-        if src.exists() and src.is_file():
-            files.append((src, name))
-    return files, notes
-
-
-def scan_secrets(files: list[tuple[Path, str]]) -> list[tuple[str, str, str]]:
-    hits: list[tuple[str, str, str]] = []
-    text_exts = {".ts", ".tsx", ".js", ".cjs", ".mjs", ".json", ".py", ".sh", ".md", ".yml", ".yaml", ".env", ".example", ".txt", ".command"}
-    for path, arc in files:
-        if path.suffix.lower() not in text_exts and path.name not in ("无",):
+            os.symlink(os.readlink(s), d)
+            stats["links"] += 1
             continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+        d.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(s, d)
+        stats["files"] += 1
+        stats["bytes"] += d.stat().st_size
+
+
+def build_stage(stage_root: Path, version: str) -> Path:
+    pkg = stage_root / f"良策新媒体工作台-v{version}-Mac"
+    pkg.mkdir(parents=True)
+    # 版本统一写正确值
+    (ROOT / "VERSION").write_text(version + "\n", encoding="utf-8")
+    (ROOT / "local-workbench" / "VERSION").write_text(version + "\n", encoding="utf-8")
+
+    stats = {"files": 0, "bytes": 0, "links": 0}
+    for entry in sorted(os.scandir(ROOT), key=lambda e: e.name):
+        if entry.name not in ROOT_ALLOW:
             continue
-        for pattern, label in SECRET_PATTERNS:
-            m = pattern.search(text)
-            if m:
-                hits.append((arc, label, m.group(0)[:20] + "…"))
-                break
-    return hits
+        rel = Path(entry.name)
+        if excluded(rel, entry.is_dir(follow_symlinks=False)):
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            (pkg / entry.name).mkdir(exist_ok=True)
+            copy_tree(Path(entry.path), pkg / entry.name, stats)
+        else:
+            shutil.copy2(entry.path, pkg / entry.name)
+            stats["files"] += 1
+            stats["bytes"] += Path(entry.path).stat().st_size
+
+    # 空目录占位（部署脚本也会自己建，这里只为让用户看得懂结构）
+    (pkg / "local-workbench" / "data" / "uploads").mkdir(parents=True, exist_ok=True)
+
+    info = (
+        "产品：良策新媒体工作台\n"
+        f"版本：v{version}\n"
+        "平台：macOS 12+（Intel / Apple 芯片通用）\n"
+        f"打包时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+        f"文件数：{stats['files']}（另有 {stats['links']} 个符号链接）\n"
+        f"未压缩体积：{stats['bytes'] / 1048576:.1f} MB\n"
+        "部署入口：bash scripts-mac/bootstrap.sh\n"
+        "部署说明：部署指南-AI必看.md\n"
+    )
+    (pkg / "BUILD-INFO.txt").write_text(info, encoding="utf-8")
+    return pkg
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
+def zip_dir(pkg: Path, out_zip: Path) -> None:
+    tmp_zip = out_zip.with_suffix(".part")
+    if tmp_zip.exists():
+        tmp_zip.unlink()
+    with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        root_name = pkg.name
+        zi = zipfile.ZipInfo(root_name + "/", time.localtime()[:6])
+        zi.external_attr = (0o040755 << 16) | 0x10
+        zf.writestr(zi, "")
+        for dirpath, dirnames, filenames in os.walk(pkg):
+            dirnames.sort()
+            for name in sorted(filenames):
+                full = Path(dirpath) / name
+                rel = full.relative_to(pkg).as_posix()
+                arc = f"{root_name}/{rel}"
+                mtime = time.localtime(os.lstat(full).st_mtime)[:6]
+                if full.is_symlink():
+                    info = zipfile.ZipInfo(arc, mtime)
+                    info.compress_type = zipfile.ZIP_STORED
+                    info.create_system = 3
+                    info.external_attr = (0o120777 << 16)
+                    zf.writestr(info, os.readlink(full))
+                    continue
+                st = full.stat()
+                info = zipfile.ZipInfo(arc, mtime)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.create_system = 3
+                info.external_attr = (st.st_mode & 0xFFFF) << 16
+                with open(full, "rb") as fh:
+                    zf.writestr(info, fh.read())
+    tmp_zip.replace(out_zip)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="打包干净的 macOS 分发包")
-    parser.add_argument("--out", default=str(Path.home() / "Desktop"), help="输出目录，默认桌面")
-    parser.add_argument("--name", default="", help="自定义包名（不含 .zip）")
-    parser.add_argument("--allow-secrets", action="store_true", help="跳过密钥扫描（不推荐）")
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default=str(Path.home() / "Desktop"), help="输出目录")
+    args = ap.parse_args()
 
-    if not (ROOT / "local-workbench").exists():
-        print(f"❌ 找不到工作台目录：{ROOT / 'local-workbench'}")
+    if not VERSION_FILE.exists():
+        print(f"找不到版本文件：{VERSION_FILE}", file=sys.stderr)
         return 1
-
-    version_file = ROOT / "local-workbench" / "VERSION"
-    version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "unknown"
-    stamp = datetime.now().strftime("%Y-%m-%d")
+    version = VERSION_FILE.read_text(encoding="utf-8").strip()
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    base_name = args.name or f"良策新媒体工作台-Mac-v{version}-{stamp}"
-    zip_path = out_dir / f"{base_name}.zip"
 
-    files, notes = collect_files()
-    for note in notes:
-        print(f"· {note}")
+    print(f"· 版本 v{version}")
+    print("· 复制程序文件（跳过 node_modules / data / logs / 密钥）…")
+    stage = Path(tempfile.mkdtemp(prefix="lz-pkg-"))
+    try:
+        pkg = build_stage(stage, version)
+        out_zip = out_dir / f"良策新媒体工作台-v{version}-Mac.zip"
+        print("· 压缩（保留权限位、符号链接与 UTF-8 文件名）…")
+        zip_dir(pkg, out_zip)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
-    hits = scan_secrets(files)
-    if hits and not args.allow_secrets:
-        print("\n❌ 检测到疑似敏感信息，已停止打包：")
-        for arc, label, preview in hits[:20]:
-            print(f"   - {arc}（{label}）：{preview}")
-        print("   请移除相关内容后重试，或确认无风险后加 --allow-secrets。")
-        return 1
-
-    total_bytes = 0
-    if zip_path.exists():
-        zip_path.unlink()
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-        for path, arc in files:
-            zf.write(path, arc)
-            total_bytes += path.stat().st_size
-
-    size_mb = zip_path.stat().st_size / 1024 / 1024
-    digest = sha256_file(zip_path)
-    print("\n✅ 打包完成")
-    print(f"   包路径：{zip_path}")
-    print(f"   版本：v{version}   文件数：{len(files)}   源大小：{total_bytes / 1024 / 1024:.2f} MB")
-    print(f"   压缩包：{size_mb:.2f} MB")
+    size_mb = out_zip.stat().st_size / 1048576
+    digest = hashlib.sha256(out_zip.read_bytes()).hexdigest()
+    (out_dir / (out_zip.name + ".sha256")).write_text(
+        f"{digest}  {out_zip.name}\n", encoding="utf-8"
+    )
+    print("")
+    print(f"✅ 已生成：{out_zip}")
+    print(f"   体积：{size_mb:.1f} MB")
     print(f"   SHA256：{digest}")
-    print("\n已排除：node_modules / dist / data / logs / venv / browser_profiles / tasks.db / .env.local / 日志 等")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
