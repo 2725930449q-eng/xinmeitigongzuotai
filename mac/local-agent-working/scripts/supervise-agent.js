@@ -70,10 +70,18 @@ function resolvePython() {
   if (process.env.LIANGCE_AGENT_PYTHON) {
     candidates.push({ python: process.env.LIANGCE_AGENT_PYTHON, source: 'env' });
   }
-  candidates.push({ python: path.join(root, 'venv', 'Scripts', 'python.exe'), source: 'venv' });
+  // macOS / Linux 源码部署：venv 的 bin 目录
+  candidates.push({ python: path.join(root, 'venv', 'bin', 'python3'), source: 'venv-posix' });
+  candidates.push({ python: path.join(root, 'venv', 'bin', 'python'), source: 'venv-posix' });
+  // Windows 源码部署
+  candidates.push({ python: path.join(root, 'venv', 'Scripts', 'python.exe'), source: 'venv-win' });
   // 便携版：<部署根>/app/local-agent-working → 上两层是部署根
   const deploymentRoot = path.resolve(root, '..', '..');
-  candidates.push({ python: path.join(deploymentRoot, 'python', 'python.exe'), source: 'portable' });
+  if (process.platform === 'win32') {
+    candidates.push({ python: path.join(deploymentRoot, 'python', 'python.exe'), source: 'portable' });
+  } else {
+    candidates.push({ python: path.join(deploymentRoot, 'python', 'bin', 'python3'), source: 'portable' });
+  }
 
   for (const candidate of candidates) {
     if (candidate.python && fs.existsSync(candidate.python)) {

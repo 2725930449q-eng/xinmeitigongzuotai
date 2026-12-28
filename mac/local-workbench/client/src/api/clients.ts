@@ -14,7 +14,6 @@ import type {
   ClientDocumentCreateRequest,
   ClientDocumentUploadResponse,
   ClientKbGenerateResponse,
-  ClientKbSyncResponse,
 } from '@shared/api.interface';
 
 // Local extension keeps the frontend compatible while shared contracts roll out.
@@ -201,16 +200,3 @@ export async function generateKbSummary(
   }
 }
 
-export async function syncKbToFeishu(
-  clientId: string,
-): Promise<ClientKbSyncResponse> {
-  try {
-    const res = await axiosForBackend.post(
-      `/api/clients/${clientId}/sync-to-feishu`,
-    );
-    return res.data;
-  } catch (error) {
-    logger.error('同步客户知识库到飞书失败', error);
-    throw error;
-  }
-}

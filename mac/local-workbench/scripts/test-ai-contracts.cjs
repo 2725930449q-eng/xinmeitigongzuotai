@@ -3,7 +3,7 @@ const { LocalCapabilityService } = require('../dist/server/ai/local-capability.s
 const { validateStructuredOutput } = require('../dist/server/ai/local-ai-contracts');
 const topic = { title: '如何选择产品', contentDirection: '选购知识', coreHook: '常见误区', recommendedFormat: 'image_carousel' };
 const cases = [
-  { id: 'new_media_plan_to_json_1', input: { operation_plan_text: '测试方案：每周3条' }, fields: ['goalBreakdown', 'audiencePlatform', 'contentSystem', 'executionReview'], output: { summary: '测试方案', goalBreakdown: { goal: '测试', period: '一周', kpi: '待补充' }, audiencePlatform: { wechatStrategy: '', douyinStrategy: '' }, contentSystem: { topicDirections: '选购知识', contentFormats: '口播', contentMix: '', publishRhythm: '每周3条' }, stages: [{ name: '测试期', duration: '一周', focus: '验证', contentCount: 3, kpi: '待补充' }], executionReview: { executionChain: '', metricBaseline: '', reviewCycle: '' } } },
+  { id: 'new_media_plan_to_json_1', input: { operation_plan_text: '测试方案：每周3条' }, fields: ['goalBreakdown', 'audiencePlatform', 'contentSystem', 'executionReview'], output: { summary: '测试方案', goalBreakdown: { goal: '测试', period: '一周', kpi: '待补充' }, audiencePlatform: { wechatStrategy: '', douyinStrategy: '', targetAudience: '', platformAdaptation: '' }, contentSystem: { topicDirections: '选购知识', contentFormats: '口播', contentMix: '', publishRhythm: '每周3条', contentStrategy: '' }, executionReview: { accountPositioning: '', clientBusiness: '', trustEndorsement: '', competitionTrend: '', conversionPath: '', appearanceBoundary: '' } } },
   { id: 'client_profile_to_structured_knowledge_1', input: { client_profile_text: '测试客户：提供产品服务' }, fields: ['overview', 'targets', 'todoList'], output: { overview: '测试客户', business: '产品服务', targets: '', keyInfo: '', todoList: [{ item: '补充预算', priority: '高' }] } },
   { id: 'new_media_topic_generator_1', input: { account_profile: '测试账号', operation_plan: '产品知识', topic_count: '1' }, fields: ['topics', 'contentDirection', 'recommendedFormat'], output: { topics: [topic] } },
   { id: 'content_review_analysis_1', input: { publish_data: '总播放量1000；仅一条内容' }, fields: ['summary', 'insights', 'suggestions'], output: { summary: '数据不足，暂不能判断规律', insights: ['仅一条内容'], suggestions: ['收集更多真实数据后比较'] } },
@@ -30,10 +30,12 @@ const cases = [
       }
     }
     const change = value => JSON.parse(JSON.stringify(value));
-    let bad = change(cases[0].output); bad.stages[0].contentCount = '3';
-    assert.throws(() => validateStructuredOutput(cases[0].id, bad, cases[0].input), /contentCount/);
-    bad = change(cases[0].output); bad.stages[0].contentCount = -1;
-    assert.throws(() => validateStructuredOutput(cases[0].id, bad, cases[0].input), /contentCount/);
+    let bad = change(cases[0].output); bad.executionReview.accountPositioning = 3;
+    assert.throws(() => validateStructuredOutput(cases[0].id, bad, cases[0].input), /executionReview\.accountPositioning/);
+    bad = change(cases[0].output); delete bad.contentSystem.contentStrategy;
+    assert.throws(() => validateStructuredOutput(cases[0].id, bad, cases[0].input), /contentSystem\.contentStrategy/);
+    bad = change(cases[0].output); bad.goalBreakdown = null;
+    assert.throws(() => validateStructuredOutput(cases[0].id, bad, cases[0].input), /goalBreakdown/);
     bad = change(cases[1].output); bad.todoList[0].priority = 'critical';
     assert.throws(() => validateStructuredOutput(cases[1].id, bad, cases[1].input), /priority/);
     assert.throws(() => validateStructuredOutput(cases[2].id, { topics: [] }, cases[2].input), /数量/);

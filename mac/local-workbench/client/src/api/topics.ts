@@ -10,14 +10,13 @@ import type {
 export interface TopicListParams {
   page?: number;
   pageSize?: number;
-  contentPlanId?: string;
   accountId?: string;
   status?: string;
   keyword?: string;
 }
 
 export interface TopicCreateRequest {
-  contentPlanId: string;
+  accountId: string;
   title: string;
   contentFormat: string;
   coreHook: string;
@@ -35,6 +34,39 @@ export async function bulkRemove(ids: string[]): Promise<{ deleted: number }> {
 export async function bulkStatus(ids: string[], status: string): Promise<{ updated: number }> {
   const res = await axiosForBackend.patch('/api/topics/bulk-status', { ids, status });
   return res.data;
+}
+
+export async function bulkDislike(
+  ids: string[],
+  reasons?: string[],
+  customNote?: string,
+): Promise<{ disliked: number }> {
+  const res = await axiosForBackend.post('/api/topics/bulk-dislike', {
+    ids,
+    reasons: reasons ?? [],
+    customNote: customNote ?? '',
+  });
+  return res.data;
+}
+
+export async function listDislikes(accountId?: string, includeRevoked?: boolean) {
+  const res = await axiosForBackend.get('/api/topics/dislikes', {
+    params: { accountId, includeRevoked: includeRevoked ? 'true' : undefined },
+  });
+  return res.data as { items: import('@shared/api.interface').TopicDislikeRecord[] };
+}
+
+export async function updateDislike(
+  id: string,
+  data: { customNote?: string; active?: boolean },
+) {
+  const res = await axiosForBackend.patch(`/api/topics/dislikes/${id}`, data);
+  return res.data as { record: import('@shared/api.interface').TopicDislikeRecord; restoredTopicId?: string };
+}
+
+export async function listAdoptions(accountId?: string) {
+  const res = await axiosForBackend.get('/api/topics/adoptions', { params: { accountId } });
+  return res.data as { items: import('@shared/api.interface').TopicAdoptionRecord[] };
 }
 
 export async function getList(

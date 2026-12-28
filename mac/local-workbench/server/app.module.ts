@@ -8,12 +8,10 @@ import { LocalFileModule } from './files/local-file.module';
 import { GlobalExceptionFilter } from './common/filters/exception.filter';
 import { HealthController } from './health.controller';
 import { ViewModule } from './modules/view/view.module';
-import { FeishuConfigModule } from './modules/feishu-config/feishu-config.module';
 import { AccountsModule } from './modules/accounts/accounts.module';
+import { AccountMemoryModule } from './modules/account-memory/account-memory.module';
 import { ClientsModule } from './modules/clients/clients.module';
-import { PlansModule } from './modules/plans/plans.module';
-import { ContentPlansModule } from './modules/content-plans/content-plans.module';
-import { PlanningDocsModule } from './modules/planning-docs/planning-docs.module';
+import { ProfileModule } from './modules/profile/profile.module';
 import { TopicsModule } from './modules/topics/topics.module';
 import { PersonasModule } from './modules/personas/personas.module';
 import { RadarModule } from './modules/radar/radar.module';
@@ -25,10 +23,14 @@ import { MaterialsModule } from './modules/materials/materials.module';
 import { EditingTasksModule } from './modules/editing-tasks/editing-tasks.module';
 import { PublishModule } from './modules/publish/publish.module';
 import { PublishTaskQueueModule } from './modules/publish-task-queue/publish-task-queue.module';
+import { PublishScheduleModule } from './modules/publish-schedule/publish-schedule.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { ReviewAccountsModule } from './modules/review-accounts/review-accounts.module';
 import { UpdaterModule } from './modules/updater/updater.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
+import { KnowledgeLearningModule } from './modules/knowledge-learning/knowledge-learning.module';
+import { BenchmarksModule } from './modules/benchmarks/benchmarks.module';
 
 import { LocalOnlyGuard } from './common/local-only.guard';
 
@@ -39,13 +41,14 @@ import { LocalOnlyGuard } from './common/local-only.guard';
     LocalCapabilityModule,
     LocalFileModule,
     // ====== @route-section: business-modules START ======
-    FeishuConfigModule,
     DashboardModule,
+    AiAssistantModule,
+    KnowledgeLearningModule,
+    BenchmarksModule,
     AccountsModule,
+    AccountMemoryModule,
     ClientsModule,
-    PlansModule,
-    ContentPlansModule,
-    PlanningDocsModule,
+    ProfileModule,
     TopicsModule,
     PersonasModule,
     RadarModule,
@@ -57,6 +60,7 @@ import { LocalOnlyGuard } from './common/local-only.guard';
     EditingTasksModule,
     PublishModule,
     PublishTaskQueueModule,
+    PublishScheduleModule,
     ReviewsModule,
     ReviewAccountsModule,
     UpdaterModule,

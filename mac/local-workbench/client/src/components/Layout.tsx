@@ -1,9 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
-  FileText,
-  CalendarRange,
   Lightbulb,
   Clapperboard,
   Send,
@@ -13,9 +11,9 @@ import {
   Settings,
   ChevronRight,
   ChevronDown,
-  UserRound,
   BookOpen,
   Flame,
+  Sparkles,
 } from 'lucide-react';
 import VersionBadge from './VersionBadge';
 
@@ -39,13 +37,12 @@ const navGroups: NavGroup[] = [
     label: '总览',
     items: [
       { path: '/dashboard', label: '数据仪表盘', icon: LayoutDashboard },
+      { path: '/ai-assistant', label: '良策AI助手', icon: Sparkles },
     ],
   },
   {
     label: '运营全流程',
     items: [
-      { path: '/plans', label: '方案制作', icon: FileText },
-      { path: '/planning', label: '内容规划', icon: CalendarRange },
       {
         path: '/topics',
         label: '选题',
@@ -96,8 +93,15 @@ const navGroups: NavGroup[] = [
   {
     label: '知识库',
     items: [
-      { path: '/knowledge/personas', label: '人物志', icon: UserRound },
-      { path: '/knowledge/methodology', label: '内容方法论', icon: BookOpen },
+      {
+        path: '/knowledge/methodology',
+        label: '内容方法论',
+        icon: BookOpen,
+        children: [
+          { path: '/knowledge/methodology', label: '方法论配置' },
+          { path: '/knowledge/learning', label: '知识学习' },
+        ],
+      },
       { path: '/knowledge/viral', label: '爆款拆解', icon: Flame },
     ],
   },
@@ -111,9 +115,26 @@ const navGroups: NavGroup[] = [
 
 const Layout = () => {
   const location = useLocation();
+  const compactAssistant = location.pathname.startsWith('/ai-assistant');
+  const [assistantNav, setAssistantNav] = useState(false);
+  useEffect(()=>setAssistantNav(false),[location.pathname]);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(
     new Set(['/scripts']),
   );
+
+  // 当前页面属于某个可展开父级的子菜单时，自动展开该父级（例如从 AI 助手跳转到 /knowledge/learning）
+  useEffect(() => {
+    const parent = navGroups
+      .flatMap((group) => group.items)
+      .find((item) =>
+        item.children?.some(
+          (child) => location.pathname === child.path || location.pathname.startsWith(child.path + '/'),
+        ),
+      );
+    if (parent) {
+      setExpandedItems((prev) => (prev.has(parent.path) ? prev : new Set([...prev, parent.path])));
+    }
+  }, [location.pathname]);
 
   const toggleExpand = (path: string) => {
     setExpandedItems((prev) => {
@@ -156,7 +177,7 @@ const Layout = () => {
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-[#f6f6f8] text-foreground">
-      <aside className="app-sidebar app-scroll flex w-[232px] flex-shrink-0 flex-col">
+      <aside className={`app-sidebar app-scroll flex w-[232px] flex-shrink-0 flex-col ${compactAssistant ? (assistantNav ? 'max-[720px]:absolute max-[720px]:inset-y-0 max-[720px]:left-0 max-[720px]:z-40' : 'max-[720px]:hidden') : ''}`}>
         <div className="flex h-[58px] items-center gap-2.5 px-4">
           <div className="app-logo flex h-8 w-8 items-center justify-center overflow-hidden rounded-[10px]">
             <img src="/liangce-logo.png" alt="良策科技 Logo" className="h-full w-full object-cover" />
@@ -225,7 +246,7 @@ const Layout = () => {
                     );
                   }
 
-                  // 叶子项：精确匹配，或匹配其子路径（带斜杠，避免 /plan 命中 /planning）
+                  // 叶子项：精确匹配，或匹配其子路径（带斜杠，避免前缀误命中）
                   const isActive =
                     location.pathname === item.path ||
                     location.pathname.startsWith(
@@ -270,6 +291,7 @@ const Layout = () => {
       </aside>
 
       <main className="flex flex-1 flex-col overflow-hidden">
+        {compactAssistant && <button type="button" className="z-50 ml-auto px-3 py-1 text-xs min-[720px]:hidden" onClick={()=>setAssistantNav(v=>!v)}>{assistantNav ? '收起导航' : '工作台导航'}</button>}
         <div className="app-main-bg app-scroll flex-1 overflow-y-auto">
           <Outlet />
         </div>

@@ -145,7 +145,9 @@ export class WritingMethodsService implements OnModuleInit {
     config: WritingMethodConfig;
     name: string;
   }> {
-    let resolvedClientId = clientId;
+    // 账号存在时，客户归属必须以数据库中的账号记录为准；调用方传入的 clientId
+    // 只适用于没有 accountId 的显式客户级查询，不能覆盖账号实际归属以免跨客户取方法论。
+    let resolvedClientId = accountId ? undefined : clientId;
 
     if (accountId) {
       const accountRows = await this.db
@@ -153,9 +155,7 @@ export class WritingMethodsService implements OnModuleInit {
         .from(accounts)
         .where(eq(accounts.id, accountId))
         .limit(1);
-      if (accountRows.length > 0 && !resolvedClientId) {
-        resolvedClientId = accountRows[0].clientId ?? undefined;
-      }
+      resolvedClientId = accountRows[0]?.clientId ?? undefined;
 
       const accountMethod = await this.db
         .select()

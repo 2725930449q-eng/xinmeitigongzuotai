@@ -45,7 +45,7 @@ async function checkDatabase(value, options = {}) {
       client = connect();
       try { await client`SELECT 1`; } catch { throw new Error('PostgreSQL started but target database is unavailable. Check .env.local.'); }
     }
-    const required = ['account_login_status', 'publish_task_queue', 'planning_doc_conversation_messages', 'planning_documents', 'account_documents', 'client_documents', 'plan_conversation_messages', 'reviews', 'publish_items', 'editing_tasks', 'materials', 'scripts', 'topics', 'content_plans', 'plans', 'clients', 'accounts', 'feishu_config'];
+    const required = ['account_login_status', 'publish_task_queue', 'account_documents', 'client_documents', 'plan_conversation_messages', 'reviews', 'publish_items', 'editing_tasks', 'materials', 'scripts', 'topics', 'plans', 'clients', 'accounts'];
     const tables = await client`SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'`;
     const names = new Set(tables.map(r => r.table_name));
     const missing = required.filter(name => !names.has(name));

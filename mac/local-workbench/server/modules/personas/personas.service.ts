@@ -18,6 +18,7 @@ import { LocalCapabilityService } from '@server/ai/local-capability.service';
 import {
   accounts,
   clients,
+  personaAccountLinks,
   personaEpisodes,
   personaQuotes,
   personaSources,
@@ -100,7 +101,7 @@ export class PersonasService {
 
   // ==================== 人物 ====================
 
-  async list() {
+  async list(clientId?: string) {
     const rows = await this.db
       .select({
         id: personas.id,
@@ -122,11 +123,16 @@ export class PersonasService {
           select count(*)::int from persona_sources s where s.persona_id = ${personas.id}
         )`,
         accountCount: sql<number>`(
-          select count(*)::int from accounts a where a.persona_id = ${personas.id}
+          select count(distinct aid)::int from (
+            select l.account_id as aid from persona_account_links l where l.persona_id = ${personas.id}
+            union
+            select a.id as aid from accounts a where a.persona_id = ${personas.id}
+          ) t
         )`,
       })
       .from(personas)
       .leftJoin(clients, eq(personas.clientId, clients.id))
+      .where(clientId ? eq(personas.clientId, clientId) : undefined)
       .orderBy(desc(personas.updatedAt));
 
     return {
@@ -138,7 +144,55 @@ export class PersonasService {
     };
   }
 
+  /** 人物志关联的账号（以 persona_account_links 为准，兼容旧 accounts.persona_id） */
+  private async listBoundAccounts(personaId: string): Promise<{ id: string; accountName: string; clientId?: string | null; isPrimary: boolean }[]> {
+    const rows = await this.db
+      .select({
+        id: accounts.id,
+        accountName: accounts.accountName,
+        clientId: accounts.clientId,
+      })
+      .from(personaAccountLinks)
+      .innerJoin(accounts, eq(personaAccountLinks.accountId, accounts.id))
+      .where(eq(personaAccountLinks.personaId, personaId));
+    const legacy = await this.db
+      .select({ id: accounts.id, accountName: accounts.accountName, clientId: accounts.clientId, personaId: accounts.personaId })
+      .from(accounts)
+      .where(eq(accounts.personaId, personaId));
+    // 旧单值列只对完全没有关联行的历史账号生效；已有任意关联行的账号以关联表为准
+    const legacyIdsWithoutLinks = [];
+    for (const row of legacy) {
+      const hasLinks = await this.db
+        .select({ id: personaAccountLinks.id })
+        .from(personaAccountLinks)
+        .where(eq(personaAccountLinks.accountId, row.id))
+        .limit(1);
+      if (hasLinks.length === 0) legacyIdsWithoutLinks.push(row.id);
+    }
+    const primary = new Set(rows.filter((r) => r.id).map((r) => r.id));
+    const linkPrimaryRows = await this.db
+      .select({ accountId: personaAccountLinks.accountId, isPrimary: personaAccountLinks.isPrimary })
+      .from(personaAccountLinks)
+      .where(eq(personaAccountLinks.personaId, personaId));
+    const primaryIds = new Set(linkPrimaryRows.filter((r) => r.isPrimary).map((r) => r.accountId));
+    const merged = new Map<string, { id: string; accountName: string; clientId?: string | null; isPrimary: boolean }>();
+    for (const row of rows) {
+      merged.set(row.id, { id: row.id, accountName: row.accountName, clientId: row.clientId, isPrimary: primaryIds.has(row.id) });
+    }
+    for (const row of legacy) {
+      if (!merged.has(row.id) && legacyIdsWithoutLinks.includes(row.id)) {
+        merged.set(row.id, { id: row.id, accountName: row.accountName, clientId: row.clientId, isPrimary: primaryIds.has(row.id) || !Array.from(primaryIds).length });
+      }
+    }
+    void primary;
+    return Array.from(merged.values());
+  }
+
   async create(dto: CreatePersonaDto) {
+    if (dto.clientId) {
+      const clientRows = await this.db.select({ id: clients.id }).from(clients).where(eq(clients.id, dto.clientId)).limit(1);
+      if (clientRows.length === 0) throw new BadRequestException('所属客户不存在');
+    }
     const [created] = await this.db
       .insert(personas)
       .values({
@@ -189,10 +243,7 @@ export class PersonasService {
         .select({ value: sql<number>`count(*)::int` })
         .from(personaSources)
         .where(eq(personaSources.personaId, id)),
-      this.db
-        .select({ id: accounts.id, accountName: accounts.accountName })
-        .from(accounts)
-        .where(eq(accounts.personaId, id)),
+      this.listBoundAccounts(id),
     ]);
 
     return {
@@ -222,7 +273,24 @@ export class PersonasService {
     if (dto.role !== undefined) patch.role = dto.role.trim();
     if (dto.positioning !== undefined) patch.positioning = dto.positioning.trim();
     if (dto.summary !== undefined) patch.summary = dto.summary.trim();
-    if (dto.clientId !== undefined) patch.clientId = dto.clientId || null;
+    if (dto.clientId !== undefined) {
+      const nextClient = dto.clientId || null;
+      if (nextClient) {
+        const clientRows = await this.db.select({ id: clients.id }).from(clients).where(eq(clients.id, nextClient)).limit(1);
+        if (clientRows.length === 0) throw new BadRequestException('所属客户不存在');
+      }
+      // 已关联账号时不允许把人物志改到与账号不同的客户
+      const bound = await this.listBoundAccounts(id);
+      const conflict = bound.find((a) => a.clientId && a.clientId !== nextClient);
+      if (conflict) {
+        throw new BadRequestException(`人物志已关联账号「${conflict.accountName}」，与目标客户不一致，请先解除关联后再变更所属客户`);
+      }
+      await this.db
+        .update(personaAccountLinks)
+        .set({ clientId: nextClient, updatedAt: new Date() })
+        .where(eq(personaAccountLinks.personaId, id));
+      patch.clientId = nextClient;
+    }
 
     await this.db.update(personas).set(patch).where(eq(personas.id, id));
     return this.getById(id);
@@ -296,17 +364,20 @@ export class PersonasService {
   }
 
 
-  /** 上传录音/视频：先转写（豆包时带说话人），再让用户确认主角后蒸馏 */
+  audioOptions() { return this.capability.audioOptions(); }
+
+  /** 上传录音/视频：先经用户确认转写服务，再转写并确认主角 */
   async createSourceFromAudio(
     personaId: string,
     file: { path: string; originalname: string; size: number } | undefined,
-    dto: { title?: string; kind?: string },
+    dto: { title?: string; kind?: string; destination?: string; retry?: boolean },
   ) {
     if (!file) throw new BadRequestException('没有收到音频文件');
     await this.getById(personaId);
 
     const buffer = readFileSync(file.path);
-    const result = await this.capability.transcribe(buffer, file.originalname);
+    if (!dto.destination) throw new BadRequestException(`请先选择转写服务：${this.capability.audioOptions().join('；') || '当前没有可用服务'}`);
+    const result = await this.capability.transcribe(buffer, file.originalname, dto.destination, dto.retry === true);
 
     const speakers = (result.speakers ?? []).map((item) => {
       const sample = result.segments.find((segment) => segment.speaker === item.speaker);
@@ -340,7 +411,7 @@ export class PersonasService {
         speakers,
         audioPath: file.path,
         status: 'transcribed',
-        progress: `已转写（${result.provider === 'doubao' ? '豆包' : 'DeepSeek'}），待确认主角`,
+        progress: `已转写（${({ openai: 'OpenAI 原生', gemini: 'Gemini 原生', doubao: '豆包', deepseek: '独立转写服务' })[result.provider]}），待确认主角`,
       })
       .returning({ id: personaSources.id });
 
@@ -796,46 +867,233 @@ export class PersonasService {
 
   async bindAccounts(personaId: string, dto: BindPersonaAccountsDto) {
     await this.assertExists(personaId);
+    const personaRows = await this.db
+      .select({ id: personas.id, name: personas.name, clientId: personas.clientId })
+      .from(personas)
+      .where(eq(personas.id, personaId))
+      .limit(1);
+    const persona = personaRows[0];
+    if (!persona) throw new NotFoundException('人物不存在');
     const ids = [...new Set(dto.accountIds ?? [])];
 
-    if (ids.length > 0) {
-      await this.db
-        .update(accounts)
-        .set({ personaId })
-        .where(inArray(accounts.id, ids));
-    }
+    let personaClientId = persona.clientId ?? null;
+    let primaryAccountId: string | null = null;
 
-    // 解除本人物下、但不在本次列表里的账号
     if (ids.length > 0) {
-      await this.db
-        .update(accounts)
-        .set({ personaId: null })
-        .where(
-          and(
-            eq(accounts.personaId, personaId),
-            notInArray(accounts.id, ids),
-          ),
-        );
+      const accRows = await this.db
+        .select({ id: accounts.id, accountName: accounts.accountName, clientId: accounts.clientId })
+        .from(accounts)
+        .where(inArray(accounts.id, ids));
+      if (accRows.length !== ids.length) {
+        throw new BadRequestException('关联的账号不存在，请刷新后重试');
+      }
+      if (!personaClientId) {
+        const distinctClients = Array.from(new Set(accRows.map((a) => a.clientId).filter(Boolean)));
+        if (distinctClients.length > 1) {
+          throw new BadRequestException('该人物志尚未归属客户，且所选账号分属多个客户，请先为人物志指定所属客户或只选择同一客户的账号');
+        }
+        if (distinctClients.length === 1) {
+          personaClientId = distinctClients[0] ?? null;
+        }
+      }
+      if (!personaClientId) {
+        throw new BadRequestException('账号尚未归属客户，请先将账号归属到客户项目后再关联人物志');
+      }
+      for (const acc of accRows) {
+        if (acc.clientId !== personaClientId) {
+          throw new BadRequestException(`账号「${acc.accountName}」所属客户与人物志不一致，不允许跨客户关联`);
+        }
+      }
+      if (dto.primaryAccountId !== undefined && dto.primaryAccountId !== null) {
+        if (!ids.includes(dto.primaryAccountId)) {
+          throw new BadRequestException('主要出镜账号必须在已关联的账号中选择');
+        }
+        primaryAccountId = dto.primaryAccountId;
+      }
+      if (!personaClientId) personaClientId = ids[0] ? null : null;
+      if (persona.clientId === null && personaClientId) {
+        await this.db.update(personas).set({ clientId: personaClientId, updatedAt: new Date() }).where(eq(personas.id, personaId));
+      }
+
+      // 解除本人物下、但不在本次列表里的账号（仅解除本人物关联，不影响账号关联的其他人物）
+      const existingLinks = await this.db
+        .select({ accountId: personaAccountLinks.accountId })
+        .from(personaAccountLinks)
+        .where(eq(personaAccountLinks.personaId, personaId));
+      const existingIds = existingLinks.map((l) => l.accountId);
+      const toRemove = existingIds.filter((aid) => !ids.includes(aid));
+      if (toRemove.length > 0) {
+        await this.db
+          .delete(personaAccountLinks)
+          .where(and(eq(personaAccountLinks.personaId, personaId), inArray(personaAccountLinks.accountId, toRemove)));
+      }
+      // 历史旧列中属于本人物但不在本次列表的账号解绑旧列
+      const legacyRemove = await this.db
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.personaId, personaId), notInArray(accounts.id, ids)));
+      for (const lr of legacyRemove) {
+        await this.db.update(accounts).set({ personaId: null }).where(eq(accounts.id, lr.id));
+      }
+
+      // 写入新关联
+      for (const aid of ids) {
+        const exists = await this.db
+          .select({ id: personaAccountLinks.id, isPrimary: personaAccountLinks.isPrimary })
+          .from(personaAccountLinks)
+          .where(and(eq(personaAccountLinks.personaId, personaId), eq(personaAccountLinks.accountId, aid)))
+          .limit(1);
+        if (exists.length > 0) {
+          await this.db
+            .update(personaAccountLinks)
+            .set({ clientId: personaClientId, updatedAt: new Date() })
+            .where(eq(personaAccountLinks.id, exists[0].id));
+        } else {
+          // 若该账号尚无主要出镜人物，则本次绑定的人物自动成为主要出镜
+          const currentPrimary = await this.db
+            .select({ id: personaAccountLinks.id })
+            .from(personaAccountLinks)
+            .where(and(eq(personaAccountLinks.accountId, aid), eq(personaAccountLinks.isPrimary, true)))
+            .limit(1);
+          await this.db.insert(personaAccountLinks).values({
+            personaId,
+            accountId: aid,
+            clientId: personaClientId,
+            isPrimary: currentPrimary.length === 0,
+          });
+        }
+      }
+
+      // 主要出镜账号切换
+      if (primaryAccountId) {
+        await this.db
+          .update(personaAccountLinks)
+          .set({ isPrimary: false, updatedAt: new Date() })
+          .where(eq(personaAccountLinks.accountId, primaryAccountId));
+        await this.db
+          .update(personaAccountLinks)
+          .set({ isPrimary: true, updatedAt: new Date() })
+          .where(and(eq(personaAccountLinks.accountId, primaryAccountId), eq(personaAccountLinks.personaId, personaId)));
+      }
+
+      // 旧列镜像：每个账号的主要人物；若本人物在该账号已不再主要且账号没有其他主要人物，则清掉指向本人物的旧列
+      for (const aid of ids) {
+        const primaryRow = await this.db
+          .select({ personaId: personaAccountLinks.personaId })
+          .from(personaAccountLinks)
+          .where(and(eq(personaAccountLinks.accountId, aid), eq(personaAccountLinks.isPrimary, true)))
+          .limit(1);
+        if (primaryRow.length > 0) {
+          await this.db.update(accounts).set({ personaId: primaryRow[0].personaId }).where(eq(accounts.id, aid));
+        } else {
+          await this.db
+            .update(accounts)
+            .set({ personaId: null })
+            .where(and(eq(accounts.id, aid), eq(accounts.personaId, personaId)));
+        }
+      }
     } else {
-      await this.db
-        .update(accounts)
-        .set({ personaId: null })
-        .where(eq(accounts.personaId, personaId));
+      // 清空本人物全部账号关联
+      await this.db.delete(personaAccountLinks).where(eq(personaAccountLinks.personaId, personaId));
+      await this.db.update(accounts).set({ personaId: null }).where(eq(accounts.personaId, personaId));
     }
 
     return this.getById(personaId);
   }
 
-  /** 账号对应的人物上下文（脚本生成时注入） */
-  async contextForAccount(accountId: string): Promise<string | null> {
-    const rows = await this.db
+  /** 账号关联的全部人物志（主要出镜人物优先；以关联表为准，兼容旧 accounts.persona_id 单值） */
+  async linkItemsForAccount(accountId: string): Promise<{ personaId: string; name: string; role: string; clientId?: string | null; clientName?: string | null; isPrimary: boolean }[]> {
+    const linkRows = await this.db
+      .select({
+        personaId: personas.id,
+        name: personas.name,
+        role: personas.role,
+        clientId: personas.clientId,
+        clientName: clients.clientName,
+        isPrimary: personaAccountLinks.isPrimary,
+      })
+      .from(personaAccountLinks)
+      .innerJoin(personas, eq(personaAccountLinks.personaId, personas.id))
+      .leftJoin(clients, eq(personas.clientId, clients.id))
+      .where(eq(personaAccountLinks.accountId, accountId));
+    const merged = new Map<string, { personaId: string; name: string; role: string; clientId?: string | null; clientName?: string | null; isPrimary: boolean }>();
+    for (const row of linkRows) {
+      merged.set(row.personaId, {
+        personaId: row.personaId,
+        name: row.name,
+        role: row.role,
+        clientId: row.clientId ?? null,
+        clientName: row.clientName ?? null,
+        isPrimary: row.isPrimary,
+      });
+    }
+    // 旧单值列只作为“完全没有关联行”的历史账号兜底；存在关联表的账号以关联表为准
+    const legacyRows = await this.db
       .select({ personaId: accounts.personaId })
       .from(accounts)
       .where(eq(accounts.id, accountId))
       .limit(1);
-    const personaId = rows[0]?.personaId;
-    if (!personaId) return null;
+    const legacyId = merged.size === 0 ? legacyRows[0]?.personaId : null;
+    if (legacyId && !merged.has(legacyId)) {
+      const pRows = await this.db
+        .select({ id: personas.id, name: personas.name, role: personas.role, clientId: personas.clientId, clientName: clients.clientName })
+        .from(personas)
+        .leftJoin(clients, eq(personas.clientId, clients.id))
+        .where(eq(personas.id, legacyId))
+        .limit(1);
+      if (pRows.length > 0) {
+        merged.set(legacyId, {
+          personaId: pRows[0].id,
+          name: pRows[0].name,
+          role: pRows[0].role,
+          clientId: pRows[0].clientId ?? null,
+          clientName: pRows[0].clientName ?? null,
+          isPrimary: true,
+        });
+      }
+    }
+    return Array.from(merged.values()).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
+  }
 
+  /** 账号对应的人物上下文（脚本生成时注入）：多个关联人物时，主要出镜人物完整上下文在前，其余为精简补充 */
+  async contextForAccount(accountId: string): Promise<string | null> {
+    const links = await this.linkItemsForAccount(accountId);
+    if (links.length === 0) return null;
+    const primary = links[0];
+    const primaryText = await this.buildPersonaContext(primary.personaId);
+    if (!primaryText) return null;
+    const others: string[] = [];
+    for (const other of links.slice(1)) {
+      const brief = await this.buildPersonaBrief(other.personaId, other.name, other.role);
+      if (brief) others.push(brief);
+    }
+    return others.length > 0
+      ? `${primaryText}\n\n【同客户其他关联人物补充（非主要出镜人物，可作对比视角或配角，不要混用其口吻）】\n${others.join('\n')}`
+      : primaryText;
+  }
+
+  /** 其他关联人物的精简上下文（同样只读非私密事件；不读取 internal 事件） */
+  private async buildPersonaBrief(personaId: string, name: string, role: string): Promise<string> {
+    const personaRows = await this.db.select().from(personas).where(eq(personas.id, personaId)).limit(1);
+    if (personaRows.length === 0) return '';
+    const persona = personaRows[0];
+    const style = (persona.styleJson as { sentence?: string; catchphrases?: string[]; taboo?: string[] }) ?? {};
+    const episodes = await this.db
+      .select({ scene: personaEpisodes.scene, lesson: personaEpisodes.lesson })
+      .from(personaEpisodes)
+      .where(and(eq(personaEpisodes.personaId, personaId), sql`${personaEpisodes.visibility} <> 'internal'`))
+      .orderBy(asc(personaEpisodes.createdAt))
+      .limit(3);
+    const lines = [
+      `- ${name}${role ? `（${role}）` : ''}${persona.positioning ? `：${persona.positioning}` : ''}`,
+      persona.summary ? `  人物概要：${persona.summary.slice(0, 120)}` : '',
+      style.sentence ? `  表达风格：${style.sentence}` : '',
+      episodes.length ? `  可引用事实：${episodes.map((e) => e.scene || e.lesson).filter(Boolean).slice(0, 2).join('；')}` : '',
+    ].filter(Boolean);
+    return lines.join('\n');
+  }
+
+  private async buildPersonaContext(personaId: string): Promise<string | null> {
     const personaRows = await this.db
       .select()
       .from(personas)

@@ -30,8 +30,8 @@ export class PersonasController {
   constructor(private readonly personas: PersonasService) {}
 
   @Get()
-  async list() {
-    return this.personas.list();
+  async list(@Query('clientId') clientId?: string) {
+    return this.personas.list(clientId);
   }
 
   @Post()
@@ -40,6 +40,9 @@ export class PersonasController {
   }
 
   /** 素材状态（放在 :id 之前，避免被当作人物 id） */
+
+  @Get('audio-options')
+  audioOptions() { return this.personas.audioOptions(); }
 
   @Post(':id/audio')
   @UseInterceptors(
@@ -63,9 +66,9 @@ export class PersonasController {
   async uploadAudio(
     @Param('id') id: string,
     @UploadedFile() file: { path: string; originalname: string; size: number },
-    @Body() body: { title?: string; kind?: string },
+    @Body() body: { title?: string; kind?: string; destination?: string; retry?: string },
   ) {
-    return this.personas.createSourceFromAudio(id, file, body ?? {});
+    return this.personas.createSourceFromAudio(id, file, { ...(body ?? {}), retry: body?.retry === 'yes' });
   }
 
   @Post('sources/:sourceId/distill')

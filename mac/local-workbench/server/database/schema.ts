@@ -1,7 +1,7 @@
 /* eslint-disable */
 /** auto generated, do not edit */
 import { sql } from 'drizzle-orm';
-import { boolean, date, foreignKey, index, integer, jsonb, numeric, pgTable, text, uniqueIndex, uuid, varchar, customType } from "drizzle-orm/pg-core"
+import { bigint, boolean, date, foreignKey, index, integer, jsonb, numeric, pgTable, text, uniqueIndex, uuid, varchar, customType } from "drizzle-orm/pg-core"
 
 export const customTimestamptz = customType<{
   data: Date;
@@ -205,11 +205,11 @@ export const accountPosts = pgTable("account_posts", {
   tags: varchar("tags", { length: 80 }).array().notNull().default([]),
   coverUrl: text("cover_url"),
   publishedAt: customTimestamptz("published_at", { precision: 6 }),
-  plays: integer("plays").notNull().default(0),
-  likes: integer("likes").notNull().default(0),
-  comments: integer("comments").notNull().default(0),
-  shares: integer("shares").notNull().default(0),
-  collects: integer("collects").notNull().default(0),
+  plays: bigint("plays", { mode: "number" }).notNull().default(sql`0`),
+  likes: bigint("likes", { mode: "number" }).notNull().default(sql`0`),
+  comments: bigint("comments", { mode: "number" }).notNull().default(sql`0`),
+  shares: bigint("shares", { mode: "number" }).notNull().default(sql`0`),
+  collects: bigint("collects", { mode: "number" }).notNull().default(sql`0`),
   topicId: uuid("topic_id"),
   scriptId: uuid("script_id"),
   linkStatus: varchar("link_status", { length: 20 }).notNull().default('unlinked'),
@@ -272,6 +272,7 @@ export const publishTaskQueue = pgTable("publish_task_queue", {
   scriptId: uuid("script_id"),
   // 演练模式：走完整流程但不真正点发布
   drill: boolean("drill").notNull().default(false),
+  workGroupId: uuid("work_group_id"),
   attempts: integer("attempts").notNull().default(0),
   startedAt: customTimestamptz("started_at", { precision: 6 }),
   finishedAt: customTimestamptz("finished_at", { precision: 6 }),
@@ -288,84 +289,6 @@ export const publishTaskQueue = pgTable("publish_task_queue", {
   index("idx_publish_task_queue_platform").on(table.platform),
   index("idx_publish_task_queue_account_id").on(table.accountId),
   index("idx_publish_task_queue_scheduled_time").on(table.scheduledTime),
-]);
-
-export const planningDocConversationMessages = pgTable("planning_doc_conversation_messages", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  planningId: uuid("planning_id").notNull(),
-  role: varchar("role", { length: 20 }).notNull(),
-  content: text("content").notNull(),
-  // System field: Creation time (auto-filled, do not modify)
-  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  // System field: Creator (auto-filled, do not modify)
-  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
-  // System field: Update time (auto-filled, do not modify)
-  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  // System field: Updater (auto-filled, do not modify)
-  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
-}, (table) => [
-  index("idx_planning_doc_messages_planning_id").on(table.planningId),
-  index("idx_planning_doc_messages_planning_created").on(table.planningId, table.createdAt),
-  foreignKey({
-    columns: [table.planningId],
-    foreignColumns: [planningDocuments.id],
-    name: "planning_doc_conversation_messages_planning_id_fkey",
-  }).onDelete("cascade"),
-]);
-
-export const planningDocuments = pgTable("planning_documents", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  planId: uuid("plan_id").notNull(),
-  accountId: uuid("account_id").notNull(),
-  title: varchar("title", { length: 255 }).notNull(),
-  summary: text("summary").notNull(),
-  publishRhythm: jsonb("publish_rhythm").notNull().default('{}'),
-  stagePlans: jsonb("stage_plans").notNull().default('[]'),
-  contentCalendar: text("content_calendar").notNull(),
-  topicQuotas: jsonb("topic_quotas").notNull().default('[]'),
-  pendingItems: text("pending_items").notNull(),
-  executionNotes: text("execution_notes").notNull(),
-  status: varchar("status", { length: 50 }).notNull().default('pending'),
-  aiGenerated: boolean("ai_generated").notNull().default(false),
-  version: integer("version").notNull().default(1),
-  planningChainId: uuid("planning_chain_id"),
-  isCurrent: boolean("is_current").notNull().default(true),
-  parentVersionId: uuid("parent_version_id"),
-  iterationNote: text("iteration_note").notNull(),
-  versionType: varchar("version_type", { length: 30 }).notNull().default('initial'),
-  // System field: Creation time (auto-filled, do not modify)
-  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  // System field: Creator (auto-filled, do not modify)
-  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
-  // System field: Update time (auto-filled, do not modify)
-  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  // System field: Updater (auto-filled, do not modify)
-  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
-}, (table) => [
-  index("idx_planning_documents_plan_id").on(table.planId),
-  index("idx_planning_documents_account_id").on(table.accountId),
-  index("idx_planning_documents_plan_created").on(table.planId, table.createdAt),
-  uniqueIndex("idx_planning_docs_chain_version").on(table.planningChainId, table.version),
-  // 同一条版本链可以有多个历史版本，但最多只有一个「当前版本」
-  uniqueIndex("idx_planning_docs_chain_current")
-    .on(table.planningChainId)
-    .where(sql`is_current = true`),
-  index("idx_planning_docs_plan_current").on(table.planId),
-  foreignKey({
-    columns: [table.parentVersionId],
-    foreignColumns: [planningDocuments.id],
-    name: "planning_documents_parent_version_id_fkey",
-  }).onDelete("set null"),
-  foreignKey({
-    columns: [table.accountId],
-    foreignColumns: [accounts.id],
-    name: "planning_documents_account_id_fkey",
-  }).onDelete("cascade"),
-  foreignKey({
-    columns: [table.planId],
-    foreignColumns: [plans.id],
-    name: "planning_documents_plan_id_fkey",
-  }).onDelete("cascade"),
 ]);
 
 export const accountDocuments = pgTable("account_documents", {
@@ -500,6 +423,8 @@ export const publishItems = pgTable("publish_items", {
   publishData: jsonb("publish_data"),
   // 来源发布任务，用于避免重复回写日历
   sourceTaskId: uuid("source_task_id"),
+  /** 各平台独立发布状态（platform -> status） */
+  platformStatus: jsonb("platform_status").notNull().default('{}'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -609,6 +534,12 @@ export const scripts = pgTable("scripts", {
   performanceUpdatedAt: customTimestamptz("performance_updated_at", { precision: 3 }),
   status: varchar("status", { length: 50 }).notNull().default('pending'),
   aiGenerated: boolean("ai_generated").notNull().default(false),
+  /** AI 生成完成并定稿入库时的原始初稿快照（只写一次；人工编辑/AI 改稿不得覆盖） */
+  aiDraftContent: text("ai_draft_content"),
+  /** 结构化摘要（≤120 字，用于近 30 天滚动台账去重与防撞梗） */
+  summary: text("summary"),
+  /** 五维去 AI 味评分、命中项、是否触发修补、合规词提醒、最终采纳版本 */
+  qualityReport: jsonb("quality_report").notNull().default('{}'),
   // System field: Creation time (auto-filled, do not modify)
   createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
   // System field: Creator (auto-filled, do not modify)
@@ -630,9 +561,34 @@ export const scripts = pgTable("scripts", {
   }).onDelete("set null"),
 ]);
 
+export const accountMemories = pgTable("account_memories", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  /** strategy 阶段策略 / preference 表达偏好 / taboo 禁用话题或词 / fact 业务事实补充 / diff_learning 改稿沉淀 */
+  category: varchar("category", { length: 32 }).notNull(),
+  content: text("content").notNull(),
+  /** manual 人工新增 / script_diff 改稿沉淀 / review 复盘沉淀 */
+  source: varchar("source", { length: 32 }).notNull().default('manual'),
+  /** 可选，关联脚本 ID 或复盘 ID */
+  sourceId: uuid("source_id"),
+  /** pending 待人工确认 / active 生效中 / disabled 已停用 */
+  status: varchar("status", { length: 20 }).notNull().default('active'),
+  pinned: boolean("pinned").notNull().default(false),
+  // System field: Creation time (auto-filled, do not modify)
+  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  // System field: Update time (auto-filled, do not modify)
+  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_account_memories_account_status").on(table.accountId, table.status, table.pinned),
+  foreignKey({
+    columns: [table.accountId],
+    foreignColumns: [accounts.id],
+    name: "account_memories_account_id_fkey",
+  }).onDelete("cascade"),
+]);
+
 export const topics = pgTable("topics", {
   id: uuid("id").primaryKey().defaultRandom(),
-  contentPlanId: uuid("content_plan_id"),
   accountId: uuid("account_id").notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   contentFormat: varchar("content_format", { length: 50 }).notNull().default('video_on_camera'),
@@ -654,45 +610,6 @@ export const topics = pgTable("topics", {
     foreignColumns: [accounts.id],
     name: "topics_account_id_fkey",
   }).onDelete("cascade"),
-  foreignKey({
-    columns: [table.contentPlanId],
-    foreignColumns: [contentPlans.id],
-    name: "topics_content_plan_id_fkey",
-  }).onDelete("set null"),
-]);
-
-export const contentPlans = pgTable("content_plans", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  planId: uuid("plan_id").notNull(),
-  accountId: uuid("account_id").notNull(),
-  stageName: varchar("stage_name", { length: 255 }).notNull(),
-  startDate: date("start_date"),
-  endDate: date("end_date"),
-  contentQuota: integer("content_quota").notNull().default(0),
-  /**
-   * @type { format: string; count: number; ratio: number }[]
-   */
-  contentMix: jsonb("content_mix").notNull().default('[]'),
-  status: varchar("status", { length: 50 }).notNull().default('pending'),
-  // System field: Creation time (auto-filled, do not modify)
-  createdAt: customTimestamptz("_created_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  // System field: Creator (auto-filled, do not modify)
-  createdBy: userProfile("_created_by").default(sql`NULL::user_profile`),
-  // System field: Update time (auto-filled, do not modify)
-  updatedAt: customTimestamptz("_updated_at", { precision: 3 }).notNull().default(sql`CURRENT_TIMESTAMP`),
-  // System field: Updater (auto-filled, do not modify)
-  updatedBy: userProfile("_updated_by").default(sql`NULL::user_profile`),
-}, (table) => [
-  foreignKey({
-    columns: [table.accountId],
-    foreignColumns: [accounts.id],
-    name: "content_plans_account_id_fkey",
-  }).onDelete("cascade"),
-  foreignKey({
-    columns: [table.planId],
-    foreignColumns: [plans.id],
-    name: "content_plans_plan_id_fkey",
-  }).onDelete("cascade"),
 ]);
 
 export const plans = pgTable("plans", {
@@ -707,6 +624,9 @@ export const plans = pgTable("plans", {
   stages: jsonb("stages").notNull().default('[]'),
   status: varchar("status", { length: 50 }).notNull().default('pending'),
   aiGenerated: boolean("ai_generated").notNull().default(false),
+  // 同一账号同一时刻仅一份生效方案；version 用于保存乐观锁冲突检测
+  isActive: boolean("is_active").notNull().default(false),
+  version: integer("version").notNull().default(1),
   summary: text("summary").notNull(),
   /**
    * @type { goal: string; period: string; kpi: string }
@@ -903,6 +823,23 @@ export const accounts = pgTable("accounts", {
    * @type { overview: string; positioning: string; audience: string; goals: string; compliance: string; todoList: { item: string; priority: string }[] }
    */
   kbSummary: jsonb("kb_summary").notNull().default('{}'),
+  /**
+   * 5参数节奏与策略卡（活参数，选题与脚本生成自动读取）
+   * @type { publishFrequency?: string; publishTimeSlots?: string; pillarMix?: string; formatMix?: string; validationFocus?: string }
+   */
+  operationStrategy: jsonb("operation_strategy").notNull().default('{}'),
+  /** 结构化发布排期规则（频率模式/偏好时间/生效日期/平台/提醒开关/暂停） */
+  publishRule: jsonb("publish_rule").notNull().default('{}'),
+  /** 差异化特点与信任背书（原立项方案 4 项迁入） */
+  differentiation: text("differentiation").notNull().default(''),
+  /** 商业转化目标及引导方式（原立项方案转化承接路径迁入） */
+  conversionGuide: text("conversion_guide").notNull().default(''),
+  /** 出镜与配合边界（原立项方案迁入） */
+  appearanceBoundary: text("appearance_boundary").notNull().default(''),
+  /** 竞争与趋势（原立项方案迁入） */
+  competitionTrend: text("competition_trend").notNull().default(''),
+  /** 平台适配与平台运营策略（原立项方案双平台策略迁入） */
+  platformStrategy: text("platform_strategy").notNull().default(''),
   kbSynced: boolean("kb_synced").notNull().default(false),
   kbUpdatedAt: customTimestamptz("kb_updated_at", { precision: 6 }),
   // System field: Creation time (auto-filled, do not modify)
@@ -1283,20 +1220,82 @@ export const viralWorksTable = viralWorks;
 export const viralBreakdownsTable = viralBreakdowns;
 export const viralPhrasesTable = viralPhrases;
 export const radarItemsTable = radarItems;
-export const contentPlansTable = contentPlans;
 export const editingTasksTable = editingTasks;
 export const feishuConfigTable = feishuConfig;
 export const materialsTable = materials;
 export const planConversationMessagesTable = planConversationMessages;
-export const planningDocConversationMessagesTable = planningDocConversationMessages;
-export const planningDocumentsTable = planningDocuments;
 export const plansTable = plans;
+export const topicAdoptionRecords = pgTable("topic_adoption_records", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  topicId: uuid("topic_id"),
+  title: text("title").notNull(),
+  normalizedTitle: text("normalized_title").notNull(),
+  status: varchar("status", { length: 50 }).notNull().default('approved'),
+  source: varchar("source", { length: 50 }).notNull().default('topic'),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_topic_adoption_account_norm").on(table.accountId, table.normalizedTitle),
+]);
+
+export const topicDislikes = pgTable("topic_dislikes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  topicId: uuid("topic_id"),
+  title: text("title").notNull(),
+  normalizedTitle: text("normalized_title").notNull(),
+  rawTopic: jsonb("raw_topic").notNull().default('{}'),
+  reasons: jsonb("reasons").notNull().default('[]'),
+  customNote: text("custom_note").notNull().default(''),
+  source: varchar("source", { length: 50 }).notNull().default('manual'),
+  active: boolean("active").notNull().default(true),
+  revokedAt: customTimestamptz("revoked_at", { precision: 6 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_topic_dislikes_account_norm").on(table.accountId, table.normalizedTitle),
+]);
+
+export const publishScheduleSkips = pgTable("publish_schedule_skips", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  slotDate: date("slot_date").notNull(),
+  slotIndex: integer("slot_index").notNull().default(0),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("uniq_publish_schedule_skips").on(table.accountId, table.slotDate, table.slotIndex),
+]);
+
+export const publishWorkGroups = pgTable("publish_work_groups", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  title: text("title").notNull().default(''),
+  scriptId: uuid("script_id"),
+  topicId: uuid("topic_id"),
+  taskId: uuid("task_id"),
+  slotDate: date("slot_date"),
+  slotIndex: integer("slot_index").notNull().default(0),
+  platforms: jsonb("platforms").notNull().default('[]'),
+  isExtra: boolean("is_extra").notNull().default(false),
+  createKey: varchar("create_key", { length: 200 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_publish_work_groups_account_date").on(table.accountId, table.slotDate),
+  index("idx_publish_work_groups_task").on(table.taskId),
+]);
+
 export const publishItemsTable = publishItems;
 export const publishTaskLogsTable = publishTaskLogs;
 export const publishTaskQueueTable = publishTaskQueue;
 export const reviewsTable = reviews;
 export const scriptsTable = scripts;
 export const topicsTable = topics;
+export const accountMemoriesTable = accountMemories;
 
 export const hotSourcesTable = hotSources;
 export const hotRunsTable = hotRuns;
@@ -1307,3 +1306,275 @@ export const hotArchiveTable = hotArchive;
 export const collectorAgentsTable = collectorAgents;
 export const industriesTable = industries;
 export const hotKeywordsTable = hotKeywords;
+
+
+// ==================== 021 取消独立立项方案：迁移日志与待确认差异 ====================
+
+export const profileMigrationLog = pgTable("profile_migration_log", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  batchId: varchar("batch_id", { length: 100 }).notNull(),
+  sourceTable: varchar("source_table", { length: 64 }).notNull(),
+  sourceId: uuid("source_id").notNull(),
+  sourceField: text("source_field").notNull(),
+  targetTable: varchar("target_table", { length: 64 }).notNull(),
+  targetId: uuid("target_id"),
+  targetField: varchar("target_field", { length: 100 }).notNull(),
+  action: varchar("action", { length: 40 }).notNull(),
+  note: text("note").notNull().default(''),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("uniq_profile_migration_log_item").on(table.batchId, table.sourceTable, table.sourceId, table.sourceField, table.targetTable, table.targetField),
+  index("idx_profile_migration_log_source").on(table.sourceTable, table.sourceId),
+]);
+
+export const profilePendingDiffs = pgTable("profile_pending_diffs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  batchId: varchar("batch_id", { length: 100 }).notNull(),
+  clientId: uuid("client_id"),
+  accountId: uuid("account_id"),
+  planId: uuid("plan_id").notNull(),
+  fieldKey: varchar("field_key", { length: 100 }).notNull(),
+  fieldLabel: varchar("field_label", { length: 120 }).notNull(),
+  targetTable: varchar("target_table", { length: 64 }).notNull(),
+  targetColumn: varchar("target_column", { length: 100 }).notNull(),
+  sourceValue: text("source_value").notNull().default(''),
+  currentValue: text("current_value").notNull().default(''),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  resolutionNote: text("resolution_note").notNull().default(''),
+  resolvedAt: customTimestamptz("resolved_at", { precision: 6 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("uniq_profile_pending_diffs_item").on(table.planId, table.fieldKey),
+  index("idx_profile_pending_diffs_account").on(table.accountId, table.status),
+  index("idx_profile_pending_diffs_client").on(table.clientId, table.status),
+]);
+
+// ==================== 022 人物志归属客户项目：人物志 ↔ 账号 多对多关联 ====================
+
+export const personaAccountLinks = pgTable("persona_account_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  personaId: uuid("persona_id").notNull(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  isPrimary: boolean("is_primary").notNull().default(false),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  uniqueIndex("uniq_persona_account_links_pair").on(table.personaId, table.accountId),
+  index("idx_persona_account_links_account").on(table.accountId),
+  index("idx_persona_account_links_persona").on(table.personaId),
+  index("idx_persona_account_links_client").on(table.clientId),
+  foreignKey({ columns: [table.personaId], foreignColumns: [personas.id], name: "persona_account_links_persona_id_fkey" }).onDelete("cascade"),
+  foreignKey({ columns: [table.accountId], foreignColumns: [accounts.id], name: "persona_account_links_account_id_fkey" }).onDelete("cascade"),
+]);
+
+// ==================== 023 良策AI助手：会话 / 消息 / 权限授权 / 修改建议与记录 ====================
+
+export const aiConversations = pgTable("ai_conversations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  title: varchar("title", { length: 200 }).notNull().default('新对话'),
+  permissionMode: varchar("permission_mode", { length: 20 }).notNull().default('advanced'),
+  permissionChangedAt: customTimestamptz("permission_changed_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  webSearch: boolean("web_search").notNull().default(false),
+  webSearchMode: varchar("web_search_mode", { length: 8 }).notNull().default('off'),
+  thinkingMode: varchar("thinking_mode", { length: 12 }).notNull().default('auto'),
+  deletedAt: customTimestamptz("deleted_at", { precision: 6 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_ai_conversations_active").on(table.updatedAt),
+]);
+
+export const aiMessages = pgTable("ai_messages", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  conversationId: uuid("conversation_id").notNull(),
+  role: varchar("role", { length: 20 }).notNull(),
+  content: text("content").notNull().default(''),
+  meta: jsonb("meta").notNull().default('{}'),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_ai_messages_conversation").on(table.conversationId, table.createdAt),
+  foreignKey({ columns: [table.conversationId], foreignColumns: [aiConversations.id], name: "ai_messages_conversation_id_fkey" }).onDelete("cascade"),
+]);
+
+export const aiPermissionGrants = pgTable("ai_permission_grants", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  conversationId: uuid("conversation_id").notNull(),
+  mode: varchar("mode", { length: 20 }).notNull().default('basic'),
+  scope: varchar("scope", { length: 20 }).notNull().default('session'),
+  grantKey: varchar("grant_key", { length: 120 }).notNull().default(''),
+  resource: varchar("resource", { length: 120 }).notNull().default(''),
+  expiresAt: customTimestamptz("expires_at", { precision: 6 }),
+  revokedAt: customTimestamptz("revoked_at", { precision: 6 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_ai_permission_grants_conv").on(table.conversationId, table.mode, table.scope),
+  foreignKey({ columns: [table.conversationId], foreignColumns: [aiConversations.id], name: "ai_permission_grants_conversation_id_fkey" }).onDelete("cascade"),
+]);
+
+export const aiChangeProposals = pgTable("ai_change_proposals", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  conversationId: uuid("conversation_id").notNull(),
+  messageId: uuid("message_id"),
+  title: varchar("title", { length: 200 }).notNull().default(''),
+  summary: text("summary").notNull().default(''),
+  items: jsonb("items").notNull().default('[]'),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  idempotencyKey: varchar("idempotency_key", { length: 120 }),
+  result: jsonb("result").notNull().default('{}'),
+  error: text("error").notNull().default(''),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  resolvedAt: customTimestamptz("resolved_at", { precision: 6 }),
+  undoneAt: customTimestamptz("undone_at", { precision: 6 }),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_ai_change_proposals_conv").on(table.conversationId, table.createdAt),
+  index("idx_ai_change_proposals_status").on(table.conversationId, table.status),
+  foreignKey({ columns: [table.conversationId], foreignColumns: [aiConversations.id], name: "ai_change_proposals_conversation_id_fkey" }).onDelete("cascade"),
+]);
+
+export const aiChangeLogs = pgTable("ai_change_logs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  proposalId: uuid("proposal_id").notNull(),
+  conversationId: uuid("conversation_id").notNull(),
+  itemIndex: integer("item_index").notNull().default(0),
+  targetType: varchar("target_type", { length: 40 }).notNull(),
+  targetId: uuid("target_id").notNull(),
+  targetLabel: varchar("target_label", { length: 255 }).notNull().default(''),
+  clientName: varchar("client_name", { length: 255 }).notNull().default(''),
+  accountName: varchar("account_name", { length: 255 }).notNull().default(''),
+  fieldKey: varchar("field_key", { length: 100 }).notNull().default(''),
+  fieldLabel: varchar("field_label", { length: 120 }).notNull().default(''),
+  beforeValue: text("before_value").notNull().default(''),
+  afterValue: text("after_value").notNull().default(''),
+  status: varchar("status", { length: 20 }).notNull().default('applied'),
+  undoneAt: customTimestamptz("undone_at", { precision: 6 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_ai_change_logs_proposal").on(table.proposalId, table.itemIndex),
+  index("idx_ai_change_logs_conv").on(table.conversationId, table.createdAt),
+  foreignKey({ columns: [table.proposalId], foreignColumns: [aiChangeProposals.id], name: "ai_change_logs_proposal_id_fkey" }).onDelete("cascade"),
+]);
+
+export const aiUploads = pgTable("ai_uploads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  conversationId: uuid("conversation_id"),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  mimeType: varchar("mime_type", { length: 120 }).notNull().default(''),
+  fileSize: integer("file_size").notNull().default(0),
+  filePath: text("file_path"),
+  parsedText: text("parsed_text").notNull().default(''),
+  parseStatus: varchar("parse_status", { length: 20 }).notNull().default('success'),
+  parseError: text("parse_error").notNull().default(''),
+  charCount: integer("char_count").notNull().default(0),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_ai_uploads_conv").on(table.conversationId, table.createdAt),
+]);
+
+export const knowledgeDocs = pgTable("knowledge_docs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  title: varchar("title", { length: 300 }).notNull().default(''),
+  sourceType: varchar("source_type", { length: 20 }).notNull().default('txt'),
+  fileName: varchar("file_name", { length: 255 }).notNull().default(''),
+  mimeType: varchar("mime_type", { length: 120 }).notNull().default(''),
+  fileSize: integer("file_size").notNull().default(0),
+  filePath: text("file_path"),
+  fileHash: varchar("file_hash", { length: 64 }),
+  charCount: integer("char_count").notNull().default(0),
+  rawText: text("raw_text").notNull().default(''),
+  textBlocks: jsonb("text_blocks").notNull().default('[]'),
+  scope: varchar("scope", { length: 20 }).notNull().default('global'),
+  scopeConfirmed: boolean("scope_confirmed").notNull().default(true),
+  clientId: uuid("client_id"),
+  accountId: uuid("account_id"),
+  personaId: uuid("persona_id"),
+  sourceOrigin: varchar("source_origin", { length: 30 }).notNull().default('unknown'),
+  publisher: varchar("publisher", { length: 200 }).notNull().default(''),
+  sourceDate: date("source_date"),
+  status: varchar("status", { length: 20 }).notNull().default('pending'),
+  progress: varchar("progress", { length: 200 }).notNull().default(''),
+  error: text("error").notNull().default(''),
+  parseNote: text("parse_note").notNull().default(''),
+  summary: text("summary").notNull().default(''),
+  categories: jsonb("categories").notNull().default('[]'),
+  conflicts: jsonb("conflicts").notNull().default('[]'),
+  durationSeconds: integer("duration_seconds").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
+  learnedAt: customTimestamptz("learned_at", { precision: 6 }),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  deletedAt: customTimestamptz("deleted_at", { precision: 6 }),
+}, (table) => [
+  index("idx_knowledge_docs_active").on(table.createdAt),
+  index("idx_knowledge_docs_status").on(table.status),
+  index("idx_knowledge_docs_scope").on(table.scope, table.clientId, table.accountId),
+  uniqueIndex("uniq_knowledge_docs_hash").on(table.fileHash).where(sql`file_hash IS NOT NULL AND deleted_at IS NULL`),
+]);
+
+export const knowledgeItems = pgTable("knowledge_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  docId: uuid("doc_id").notNull(),
+  category: varchar("category", { length: 100 }).notNull().default(''),
+  title: varchar("title", { length: 300 }).notNull().default(''),
+  content: text("content").notNull().default(''),
+  applicableScene: text("applicable_scene").notNull().default(''),
+  sourceLocator: varchar("source_locator", { length: 200 }).notNull().default(''),
+  originType: varchar("origin_type", { length: 30 }).notNull().default('unknown'),
+  sourceDate: date("source_date"),
+  tags: jsonb("tags").notNull().default('[]'),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_knowledge_items_doc").on(table.docId),
+  index("idx_knowledge_items_category").on(table.category),
+  foreignKey({ columns: [table.docId], foreignColumns: [knowledgeDocs.id], name: "knowledge_items_doc_id_fkey" }).onDelete("cascade"),
+]);
+
+export const benchmarkAccounts = pgTable("benchmark_accounts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  accountId: uuid("account_id").notNull(),
+  clientId: uuid("client_id"),
+  platform: varchar("platform", { length: 20 }).notNull().default('douyin'),
+  nickname: varchar("nickname", { length: 200 }).notNull().default(''),
+  profileUrl: text("profile_url").notNull().default(''),
+  bio: text("bio").notNull().default(''),
+  followers: integer("followers").notNull().default(0),
+  worksCount: integer("works_count").notNull().default(0),
+  industry: varchar("industry", { length: 200 }).notNull().default(''),
+  remark: text("remark").notNull().default(''),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  deletedAt: customTimestamptz("deleted_at", { precision: 6 }),
+}, (table) => [
+  index("idx_benchmark_accounts_account").on(table.accountId),
+  index("idx_benchmark_accounts_client").on(table.clientId),
+  index("idx_benchmark_accounts_active").on(table.createdAt),
+]);
+
+export const benchmarkWorks = pgTable("benchmark_works", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  benchmarkAccountId: uuid("benchmark_account_id").notNull(),
+  title: varchar("title", { length: 500 }).notNull().default(''),
+  platform: varchar("platform", { length: 20 }).notNull().default('douyin'),
+  publishedAt: customTimestamptz("published_at", { precision: 6 }),
+  plays: bigint("plays", { mode: "number" }).notNull().default(sql`0`),
+  likes: bigint("likes", { mode: "number" }).notNull().default(sql`0`),
+  comments: bigint("comments", { mode: "number" }).notNull().default(sql`0`),
+  shares: bigint("shares", { mode: "number" }).notNull().default(sql`0`),
+  collects: bigint("collects", { mode: "number" }).notNull().default(sql`0`),
+  durationSeconds: integer("duration_seconds").notNull().default(0),
+  url: text("url").notNull().default(''),
+  tags: jsonb("tags").notNull().default('[]'),
+  hook: text("hook").notNull().default(''),
+  summary: text("summary").notNull().default(''),
+  isHighPerformance: boolean("is_high_performance").notNull().default(false),
+  note: text("note").notNull().default(''),
+  createdAt: customTimestamptz("created_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: customTimestamptz("updated_at", { precision: 6 }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("idx_benchmark_works_account").on(table.benchmarkAccountId),
+  index("idx_benchmark_works_published").on(table.publishedAt),
+  foreignKey({ columns: [table.benchmarkAccountId], foreignColumns: [benchmarkAccounts.id], name: "benchmark_works_benchmark_account_id_fkey" }).onDelete("cascade"),
+]);

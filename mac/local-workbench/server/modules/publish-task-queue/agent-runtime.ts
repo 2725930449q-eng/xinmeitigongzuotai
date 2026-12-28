@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 /**
  * 部署形态探测与运行环境解析。
@@ -44,7 +44,9 @@ export function agentRoot(): string {
 
 /** 部署根目录：源码部署 = <root>；便携版 = <root>（agent 在 app/ 下，再上两层） */
 export function deploymentRoot(): string {
-  return resolve(agentRoot(), '..', '..');
+  const parent = resolve(agentRoot(), '..');
+  // 便携版结构是 <root>/app/local-agent-working，上两层才是部署根
+  return parent.endsWith(`${sep}app`) ? resolve(parent, '..') : parent;
 }
 
 /**
@@ -53,10 +55,17 @@ export function deploymentRoot(): string {
  * 2. 便携版自带的 python/python.exe
  */
 export function resolveAgentPython(): PythonInfo {
-  const candidates: { path: string; source: 'venv' | 'portable' }[] = [
-    { path: join(agentRoot(), 'venv', 'Scripts', 'python.exe'), source: 'venv' },
-    { path: join(deploymentRoot(), 'python', 'python.exe'), source: 'portable' },
-  ];
+  const candidates: { path: string; source: 'venv' | 'portable' }[] =
+    process.platform === 'win32'
+      ? [
+          { path: join(agentRoot(), 'venv', 'Scripts', 'python.exe'), source: 'venv' },
+          { path: join(deploymentRoot(), 'python', 'python.exe'), source: 'portable' },
+        ]
+      : [
+          { path: join(agentRoot(), 'venv', 'bin', 'python3'), source: 'venv' },
+          { path: join(agentRoot(), 'venv', 'bin', 'python'), source: 'venv' },
+          { path: join(deploymentRoot(), 'python', 'bin', 'python3'), source: 'portable' },
+        ];
   for (const candidate of candidates) {
     if (existsSync(candidate.path)) {
       return { path: candidate.path, source: candidate.source, exists: true };
@@ -70,6 +79,17 @@ export function resolveAgentPython(): PythonInfo {
  * 先看常见安装路径，再查注册表 App Paths，最后看 PATH。
  */
 export function findChrome(): ChromeInfo {
+  // macOS：Chrome 固定在 Applications 里，没有注册表
+  if (process.platform === 'darwin') {
+    const macCandidates = [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      join(process.env.HOME ?? '', 'Applications', 'Google Chrome.app', 'Contents', 'MacOS', 'Google Chrome'),
+    ];
+    for (const candidate of macCandidates) {
+      if (existsSync(candidate)) return { path: candidate, source: 'common' };
+    }
+  }
+
   const roots = [
     process.env.ProgramFiles,
     process.env['ProgramFiles(x86)'],
@@ -81,30 +101,35 @@ export function findChrome(): ChromeInfo {
     if (existsSync(candidate)) return { path: candidate, source: 'common' };
   }
 
-  try {
-    const output = execFileSync(
-      'reg',
-      [
-        'query',
-        'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
-        '/ve',
-      ],
-      { encoding: 'utf8', windowsHide: true, timeout: 5000 },
-    );
-    const match = /REG_SZ\s+(.+\.exe)/i.exec(output);
-    const path = match?.[1]?.trim();
-    if (path && existsSync(path)) return { path, source: 'registry' };
-  } catch {
-    // 注册表里没有
+  if (process.platform === 'win32') {
+    try {
+      const output = execFileSync(
+        'reg',
+        [
+          'query',
+          'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\chrome.exe',
+          '/ve',
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 5000 },
+      );
+      const match = /REG_SZ\s+(.+\.exe)/i.exec(output);
+      const path = match?.[1]?.trim();
+      if (path && existsSync(path)) return { path, source: 'registry' };
+    } catch {
+      // 注册表里没有
+    }
   }
 
   try {
-    const output = execFileSync('where', ['chrome.exe'], {
+    const output = execFileSync(process.platform === 'win32' ? 'where' : 'which', ['chrome'], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 5000,
     });
-    const first = output.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+    const first = output
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
     if (first && existsSync(first)) return { path: first, source: 'path' };
   } catch {
     // PATH 里也没有

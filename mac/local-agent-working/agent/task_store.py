@@ -7,7 +7,7 @@ import sqlite3
 import uuid
 import json
 import time
-from contextlib import contextmanager
+from contextlib import closing
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent.parent / "tasks.db"
@@ -63,22 +63,8 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
-@contextmanager
-def _session():
-    """SQLite 会话：事务语义与 with sqlite3.connect 一致，结束时确保关闭连接。"""
-    conn = _connect()
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
 def init_db():
-    with _session() as conn:
+    with _connect() as conn:
         conn.executescript(_SCHEMA)
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
         for column, decl in _MIGRATIONS:
@@ -90,20 +76,21 @@ def find_by_cloud_id(cloud_id: str):
     """按云端任务号查本地记录，用于入队去重。"""
     if not cloud_id:
         return None
-    conn = _connect()
-    row = conn.execute("select * from tasks where cloud_id = ? order by created_at desc limit 1",
-                       (cloud_id,)).fetchone()
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "select * from tasks where cloud_id = ? order by created_at desc limit 1",
+            (cloud_id,),
+        ).fetchone()
     return dict(row) if row else None
 
 
 def reset_running_on_startup() -> int:
     """代理启动时清理上次异常退出留下的 running 记录。"""
-    conn = _connect()
-    cur = conn.execute(
-        "update tasks set status='failed', error=? where status='running'",
-        ("代理重启，任务被中断（已自动转失败，可点重试）",),
-    )
-    conn.commit()
+    with closing(_connect()) as conn, conn:
+        cur = conn.execute(
+            "update tasks set status='failed', error=? where status='running'",
+            ("代理重启，任务被中断（已自动转失败，可点重试）",),
+        )
     return cur.rowcount
 
 
@@ -115,7 +102,7 @@ def add_task(platform: str, video_path: str, title: str = "", description: str =
     """入队一个任务。cloud_id 已存在且未终态/已成功则不重复入队，返回已有任务 id。"""
     tags = tags or []
     init_db()
-    with _session() as conn:
+    with _connect() as conn:
         if cloud_id:
             row = conn.execute(
                 "SELECT id, status FROM tasks WHERE cloud_id = ? ORDER BY created_at DESC",
@@ -142,7 +129,7 @@ def add_task(platform: str, video_path: str, title: str = "", description: str =
 def claim_next() -> dict | None:
     """取一条 pending 任务并置 running（事务内完成，防并发重复领取）。"""
     init_db()
-    with _session() as conn:
+    with _connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM tasks WHERE status = ? ORDER BY created_at ASC LIMIT 1",
@@ -160,7 +147,7 @@ def claim_next() -> dict | None:
 
 
 def mark_success(task_id: str, result: dict = None):
-    with _session() as conn:
+    with _connect() as conn:
         conn.execute(
             """UPDATE tasks SET status = ?, result = ?, finished_at = ? WHERE id = ?""",
             (SUCCESS, json.dumps(result or {}, ensure_ascii=False), time.time(), task_id),
@@ -169,7 +156,7 @@ def mark_success(task_id: str, result: dict = None):
 
 def requeue(task_id: str, reason: str = ""):
     """临时故障：放回待执行，让代理稍后自动重跑。"""
-    with _session() as conn:
+    with _connect() as conn:
         conn.execute(
             """UPDATE tasks SET status = ?, error = ?, started_at = NULL,
                retry_count = retry_count + 1 WHERE id = ?""",
@@ -179,7 +166,7 @@ def requeue(task_id: str, reason: str = ""):
 
 def mark_failed(task_id: str, error: str, waiting_login: bool = False):
     status = WAITING_LOGIN if waiting_login else FAILED
-    with _session() as conn:
+    with _connect() as conn:
         conn.execute(
             """UPDATE tasks SET status = ?, error = ?, finished_at = ?,
                retry_count = retry_count + 1 WHERE id = ?""",
@@ -189,7 +176,7 @@ def mark_failed(task_id: str, error: str, waiting_login: bool = False):
 
 def list_tasks(limit: int = 30) -> list:
     init_db()
-    with _session() as conn:
+    with _connect() as conn:
         rows = conn.execute(
             "SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?", (limit,)
         ).fetchall()
@@ -198,5 +185,5 @@ def list_tasks(limit: int = 30) -> list:
 
 def pending_count() -> int:
     init_db()
-    with _session() as conn:
+    with _connect() as conn:
         return conn.execute("SELECT COUNT(*) c FROM tasks WHERE status = ?", (PENDING,)).fetchone()["c"]

@@ -16,14 +16,15 @@ interface AsrStatus {
 
 const errorMessage = (error: unknown): string => {
   const maybe = error as {
-    response?: { data?: { message?: string; error?: { message?: string } }; status?: number };
+    response?: { data?: { error?: { message?: string }; message?: string } };
     message?: string;
   };
-  const data = maybe.response?.data;
-  const message = data?.error?.message || data?.message;
-  if (message) return message;
-  if (maybe.response?.status) return `操作失败（HTTP ${maybe.response.status}）`;
-  return maybe.message || '操作失败';
+  return (
+    maybe.response?.data?.error?.message ||
+    maybe.response?.data?.message ||
+    maybe.message ||
+    '操作失败'
+  );
 };
 
 const AsrSettingsCard = () => {

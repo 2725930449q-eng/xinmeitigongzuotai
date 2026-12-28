@@ -106,6 +106,11 @@ export interface LoginMatrixItem {
   shipinhao: { status: string; detectedAt?: string; remark?: string };
 }
 
+export async function refreshLogin(accountId: string, platform: string): Promise<string> {
+  const res = await axiosForBackend.post('/api/publish-task-queue/login-refresh', { accountId, platform }, { timeout: 70000 });
+  return res.data.status;
+}
+
 export async function getLoginMatrix(): Promise<LoginMatrixItem[]> {
   const res = await axiosForBackend.get('/api/publish-task-queue/login-matrix');
   return res.data.items ?? [];
@@ -119,8 +124,7 @@ export async function startLoginSession(body: {
   return res.data;
 }
 
-/** 打开该账号对应平台的后台窗口（抖音创作者中心 / 视频号助手） */
-export async function openAccountDashboard(body: {
+export async function openDashboardSession(body: {
   accountId: string;
   platform: string;
 }): Promise<{ running: boolean; pid?: number; error?: string }> {

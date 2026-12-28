@@ -1,3 +1,4 @@
+import { scriptHasRealPublishSql } from '../ai-assistant/publish-stats';
 import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
@@ -204,12 +205,12 @@ export class ReviewAccountsService {
         s.id::text AS script_id,
         s.title AS script_title,
         s.status AS script_status,
-        q.status AS task_status
+        CASE WHEN ${scriptHasRealPublishSql(sql`s.id`)} THEN 'success' ELSE 'scheduled' END AS task_status
       FROM topics t
       JOIN scripts s ON s.topic_id = t.id AND s.account_id = t.account_id
-      LEFT JOIN publish_task_queue q ON q.script_id = s.id
+      LEFT JOIN publish_task_queue q ON q.script_id = s.id AND q.account_id = s.account_id AND NOT q.drill AND q.status='scheduled'
       WHERE t.account_id = ${accountId}
-        AND (s.status = 'published' OR q.status IN ('success', 'scheduled'))
+        AND (${scriptHasRealPublishSql(sql`s.id`)} OR q.id IS NOT NULL)
       ORDER BY t.id, s._updated_at DESC
     `);
     const list = Array.isArray(rows) ? rows : (rows as unknown as { rows: typeof rows }).rows;

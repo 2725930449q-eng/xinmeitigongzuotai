@@ -148,6 +148,11 @@ def execute_task(task: dict) -> dict:
         _report_cloud(task, "pending_qr")
 
     def on_login(label: str):
+        from agent.nickname import require_match
+        if account_id or not is_guest:
+            require_match(CloudClient(), account_id, label, platform)
+        if not is_guest:
+            return
         if label:
             guest_labels["label"] = label
             print(f"   扫码账号：{label}")
@@ -198,7 +203,7 @@ def execute_task(task: dict) -> dict:
                 profile_dir=profile_dir,
                 login_timeout=600 if is_guest else 300,
                 on_qr_wait=on_qr_wait if is_guest else None,
-                on_login=on_login if is_guest else None,
+                on_login=on_login,
                 should_abort=should_abort if is_guest else None,
             )
         elif platform == "sph":
@@ -211,7 +216,7 @@ def execute_task(task: dict) -> dict:
                 profile_dir=profile_dir,
                 login_timeout=600 if is_guest else 300,
                 on_qr_wait=on_qr_wait if is_guest else None,
-                on_login=on_login if is_guest else None,
+                on_login=on_login,
                 should_abort=should_abort if is_guest else None,
             )
         else:
@@ -231,8 +236,9 @@ def execute_task(task: dict) -> dict:
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         traceback.print_exc()
-        waiting = _is_login_error(err)
-        transient = _is_transient_error(err)
+        from agent.nickname import IdentityError
+        waiting = not isinstance(e, IdentityError) and _is_login_error(err)
+        transient = not isinstance(e, IdentityError) and _is_transient_error(err)
         attempts = int(task.get("retry_count") or 0)
 
         # 临时性故障（浏览器被关、网络抖动、超时）自动重排队一次，

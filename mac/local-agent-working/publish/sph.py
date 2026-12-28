@@ -184,46 +184,42 @@ def _logged_in_now(page: Page) -> bool:
 
 
 def read_identity(page: Page) -> dict:
-    """读取当前登录的视频号身份：视频号ID 与昵称。
-
-    页面是懒加载的，需要等「视频号ID」真正渲染出来，不能只等 3 秒。
-    """
-    import re as _re
-
-    sph_id = ""
-    nickname = ""
-
-    for attempt in range(12):
-        try:
-            if attempt == 0:
-                page.goto(PLATFORM_URL, wait_until="domcontentloaded")
-            time.sleep(2.5)
-            text = _all_text(page)
-        except Exception:
-            continue
-
-        m = _re.search(r"视频号ID[:：]\s*([A-Za-z0-9_-]{6,})", text)
-        if m:
-            sph_id = m.group(1)
-
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        for idx, line in enumerate(lines):
-            if "视频号ID" in line:
-                # 行内形如「视频号ID:sphxxxx」时，上一行才是账号昵称
-                same_line = _re.sub(r"视频号ID[:：].*$", "", line).strip()
-                if same_line and "视频号" not in same_line:
-                    nickname = same_line
-                elif idx > 0:
-                    candidate = lines[idx - 1]
-                    if "助手" not in candidate:
-                        nickname = candidate
+    """仅在视频号后台的账号区域找可见昵称；候选冲突时不猜。"""
+    from urllib.parse import urlsplit
+    page.goto(PLATFORM_URL, wait_until='domcontentloaded')
+    previous = set()
+    for _ in range(12):
+        page.wait_for_timeout(650)
+        names = set()
+        for frame in page.frames:
+            if urlsplit(frame.url).hostname != 'channels.weixin.qq.com':
+                continue
+            try:
+                names.update(frame.evaluate(r'''() => {
+                  const fields = '[class*=nickname i],[class*=nick-name i],[class*=user-name i],[class*=username i],[class*=account-name i],[class*=finder-name i],[data-testid="nickname"],.name';
+                  const area = 'header,[class*=account i],[class*=user-info i],[class*=userinfo i],[class*=profile i],[class*=finder-info i]';
+                  const result = [];
+                  for (const el of document.querySelectorAll(fields)) {
+                    if (!el.getClientRects().length || getComputedStyle(el).visibility !== 'visible' || el.closest('button,[role=button],nav,article,[class*=comment i]')) continue;
+                    let card = el.parentElement, anchored = false;
+                    for (let i=0; card && card !== document.body && i<5; i++,card=card.parentElement) {
+                      if (card.innerText?.length < 500 && /视频号ID\s*[:：]/.test(card.innerText)) { anchored=true; break; }
+                    }
+                    if (!anchored && !el.closest(area)) continue;
+                    const copy = el.cloneNode(true);
+                    copy.querySelectorAll('button,[role=button],svg,[class*=certif i],[class*=badge i]').forEach(n=>n.remove());
+                    const text = copy.textContent.trim();
+                    if (text && !/[\r\n]|视频号ID[:：]|申请认证|账号设置|认证信息/.test(text)) result.push(text);
+                  }
+                  return result;
+                }'''))
+            except Exception:
+                names.clear()
                 break
-
-        if sph_id:
-            break
-        print(f"   身份读取中... ({attempt + 1}/12)")
-
-    return {"sph_id": sph_id, "nickname": nickname}
+        if len(names) == 1 and names == previous:
+            return {'nickname': next(iter(names))}
+        previous = names
+    return {'nickname': ''}
 
 def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None, should_abort=None):
     if check_login(page):
@@ -1668,28 +1664,8 @@ def run(video_path: str, title: str = "", description: str = "", tags: list = No
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
         ensure_login(page, login_timeout, on_qr_wait, should_abort)
-        if on_login:
-            # 临时发布：必须真的读到账号昵称才算登录成功。
-            # 平台登录页有时也带「内容管理」等字样，check_login 可能误判；
-            # 这里再等一轮，直到读到昵称或超时，避免对着登录页填表。
-            label = ""
-            waited = 0
-            while True:
-                try:
-                    identity = read_identity(page)
-                    label = str((identity or {}).get("nickname") or "").strip()
-                except Exception as exc:  # noqa: BLE001
-                    print(f"   读取账号昵称失败: {exc}")
-                if label:
-                    break
-                if waited >= login_timeout:
-                    raise RuntimeError("登录未完成：没读到账号昵称，请重新扫码后再试")
-                if should_abort and should_abort():
-                    raise RuntimeError("用户已取消")
-                time.sleep(5)
-                waited += 5
-                print(f"   等待扫码确认... ({waited}/{login_timeout}s)")
-            on_login(label)
+        from agent.nickname import check_before_upload
+        check_before_upload(page, read_identity, on_login, should_abort)
         upload_video(page, video_path)
         set_cover(page)
         fill_description(page, title, tags)

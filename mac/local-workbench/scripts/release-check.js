@@ -15,7 +15,8 @@ const steps = [
   ['客户端类型检查', [path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '--project', 'tsconfig.app.json']],
   ['服务端类型检查', [path.join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '--project', 'tsconfig.node.json']],
   ['ESLint', [path.join(root, 'node_modules/eslint/bin/eslint.js'), '.', '--quiet']],
-  ['计划边界测试', [path.join(root, 'scripts/test-plan-boundaries.cjs')]],
+  ['创作依据与阶段二守卫测试', [path.join(root, 'scripts/test-plan-boundaries.cjs')]],
+  ['阶段二隔离行为测试', [path.join(root, 'scripts/test-stage2-isolated.cjs')]],
   ['AI 设置测试', [path.join(root, 'scripts/test-ai-settings.cjs')]],
   ['AI 契约测试', [path.join(root, 'scripts/test-ai-contracts.cjs')]],
 ];

@@ -350,7 +350,6 @@ export class RadarService {
     const [created] = await this.db
       .insert(topics)
       .values({
-        contentPlanId: dto.contentPlanId ?? null,
         accountId: dto.accountId,
         title: dto.title.trim().slice(0, 255),
         contentFormat: dto.contentFormat ?? 'video_on_camera',

@@ -10,7 +10,6 @@ import {
   FileText,
   Loader2,
   User,
-  Folder,
   Layers,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -37,14 +36,12 @@ import { Input } from '@client/src/components/ui/input';
 import { Textarea } from '@client/src/components/ui/textarea';
 import { Label } from '@client/src/components/ui/label';
 import * as topicsApi from '@client/src/api/topics';
-import * as contentPlansApi from '@client/src/api/content-plans';
 import * as accountsApi from '@client/src/api/accounts';
 import { extractErrorMessage } from '@client/src/utils/error-message';
 import type {
   Topic,
   ContentFormat,
   WorkflowStatus,
-  ContentPlan,
   Account,
 } from '@shared/api.interface';
 import {
@@ -92,23 +89,20 @@ const TopicDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  // 列表页跳过来时带着原查询串，返回时原样还原筛选
+  const fromState = (location.state ?? {}) as { fromPath?: string; fromSearch?: string };
+  const goBack = () => {
+    if (fromState.fromPath) {
+      navigate(`${fromState.fromPath}${fromState.fromSearch ?? ''}`);
+      return;
+    }
+    navigate(-1);
+  };
   const queryClient = useQueryClient();
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
 
-  // 返回列表：优先回到带筛选参数的来源地址；直接刷新详情页则安全回退
-  const goBack = () => {
-    const from = location.state as { fromPath?: string; fromSearch?: string } | null;
-    if (from?.fromPath) {
-      navigate(`${from.fromPath}${from.fromSearch || ''}`);
-      return;
-    }
-    if (window.history.length > 1) navigate(-1);
-    else navigate('/topics');
-  };
-
   // 表单状态
-  const [formContentPlanId, setFormContentPlanId] = useState('');
   const [formAccountId, setFormAccountId] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formFormat, setFormFormat] = useState<ContentFormat>('video_on_camera');
@@ -125,17 +119,11 @@ const TopicDetailPage: React.FC = () => {
     enabled: !!id,
   });
 
-  const { data: contentPlansData } = useQuery({
-    queryKey: ['content-plans'],
-    queryFn: () => contentPlansApi.getList({ pageSize: 100 }),
-  });
-
   const { data: accountsData } = useQuery({
     queryKey: ['accounts'],
     queryFn: () => accountsApi.getList({ pageSize: 100 }),
   });
 
-  const contentPlans: ContentPlan[] = contentPlansData?.items ?? [];
   const accounts: Account[] = accountsData?.items ?? [];
 
   const updateMutation = useMutation({
@@ -155,14 +143,8 @@ const TopicDetailPage: React.FC = () => {
     retry: false,
   });
 
-  const contentPlanName = topic
-    ? contentPlans.find((p: ContentPlan) => p.id === topic.contentPlanId)
-        ?.stageName || topic.contentPlanId
-    : '';
-
   const openEditDialog = () => {
     if (!topic) return;
-    setFormContentPlanId(topic.contentPlanId);
     setFormAccountId(topic.accountId);
     setFormTitle(topic.title);
     setFormFormat(topic.contentFormat);
@@ -176,8 +158,8 @@ const TopicDetailPage: React.FC = () => {
 
   const handleSubmit = () => {
     if (!id) return;
-    if (!formContentPlanId) {
-      toast.error('请选择所属规划');
+    if (!formAccountId) {
+      toast.error('请选择所属账号');
       return;
     }
     if (!formTitle.trim()) {
@@ -186,7 +168,7 @@ const TopicDetailPage: React.FC = () => {
     }
 
     const payload: topicsApi.TopicUpdateRequest = {
-      contentPlanId: formContentPlanId,
+      accountId: formAccountId,
       title: formTitle.trim(),
       contentFormat: formFormat,
       coreHook: formCoreHook,
@@ -314,17 +296,6 @@ const TopicDetailPage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex items-start gap-3">
               <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0 mt-0.5">
-                <Folder size={16} className="text-primary" />
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground mb-1">所属规划</p>
-                <p className="text-sm text-foreground font-medium">
-                  {contentPlanName}
-                </p>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 rounded-md bg-primary/10 flex items-center justify-center flex-shrink-0 mt-0.5">
                 <User size={16} className="text-primary" />
               </div>
               <div>
@@ -416,25 +387,7 @@ const TopicDetailPage: React.FC = () => {
           </DialogHeader>
           <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
             <div className="space-y-2">
-              <Label>所属规划 *</Label>
-              <Select
-                value={formContentPlanId}
-                onValueChange={setFormContentPlanId}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="选择内容规划" />
-                </SelectTrigger>
-                <SelectContent>
-                  {contentPlans.map((plan: ContentPlan) => (
-                    <SelectItem key={plan.id} value={plan.id}>
-                      {plan.stageName} — {plan.accountName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <Label>所属账号</Label>
+              <Label>所属账号 *</Label>
               <Select
                 value={formAccountId}
                 onValueChange={setFormAccountId}

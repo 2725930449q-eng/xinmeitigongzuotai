@@ -12,7 +12,6 @@ import type {
   AccountDocumentListResponse,
   AccountDocumentCreateRequest,
   AccountKbSummary,
-  AccountSyncFeishuResponse,
 } from '@shared/api.interface';
 
 export interface AccountListParams {
@@ -173,7 +172,7 @@ export async function deleteDocument(
 
 export async function generateKbSummary(
   accountId: string,
-): Promise<{ summary: AccountKbSummary; kbSynced: boolean }> {
+): Promise<{ summary: AccountKbSummary }> {
   try {
     const res = await axiosForBackend.post(
       `/api/accounts/${accountId}/generate-kb`,
@@ -185,16 +184,3 @@ export async function generateKbSummary(
   }
 }
 
-export async function syncKbToFeishu(
-  accountId: string,
-): Promise<AccountSyncFeishuResponse> {
-  try {
-    const res = await axiosForBackend.post(
-      `/api/accounts/${accountId}/sync-to-feishu`,
-    );
-    return res.data;
-  } catch (error) {
-    logger.error('同步账号知识库到飞书失败', error);
-    throw error;
-  }
-}

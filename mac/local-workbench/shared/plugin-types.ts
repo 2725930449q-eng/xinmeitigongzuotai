@@ -13,18 +13,16 @@ export type NewMediaPlanToJsonOneInput = {
  * const input: NewMediaPlanToJsonOneInput = { operation_plan_text };
  * capabilityClient.load('new_media_plan_to_json_1').call<NewMediaPlanToJsonOneOutput>('textToJson', input)
  * 直接返回此类型，无 .data 包装，直接解构使用：
- * const { audiencePlatform, contentSystem, stages, ... } = result;
+ * const { audiencePlatform, contentSystem, executionReview, ... } = result;
  * 返回值形如：
- *   {"audiencePlatform":{},"contentSystem":{},"stages":[],"executionReview":{},"summary":"示例文本","goalBreakdown":{}}
+ *   {"audiencePlatform":{},"contentSystem":{},"executionReview":{},"summary":"示例文本","goalBreakdown":{}}
  */
 export type NewMediaPlanToJsonOneOutput = {
-  /** 受众与平台适配，schema: {wechatStrategy: string(视频号运营策略), douyinStrategy: string(抖音运营策略)} */
+  /** 受众与平台适配，schema: {wechatStrategy: string(视频号运营策略), douyinStrategy: string(抖音运营策略), targetAudience: string(目标客群与受众), platformAdaptation: string(发布平台与平台适配)} */
   audiencePlatform: Record<string, unknown>;
-  /** 内容体系，schema: {topicDirections: string(选题方向说明), contentFormats: string(内容形式说明), contentMix: string(不同类型内容的配比说明), publishRhythm: string(内容发布节奏说明)} */
+  /** 内容体系，schema: {topicDirections: string(选题方向说明), contentFormats: string(内容形式说明), contentMix: string(不同类型内容的配比说明), publishRhythm: string(内容发布节奏说明), contentStrategy: string(内容策略完整说明)} */
   contentSystem: Record<string, unknown>;
-  /** 阶段规划列表，items schema: {name: string(阶段名称), duration: string(阶段时长), focus: string(阶段重点方向), contentCount: Number(阶段计划发布内容数量), kpi: string(阶段KPI描述)} */
-  stages: unknown[];
-  /** 执行与复盘计划，schema: {executionChain: string(执行流程与责任分工说明), metricBaseline: string(核心指标基线说明), reviewCycle: string(复盘周期与方式说明)} */
+  /** 10 项方案其余字段，schema: {accountPositioning: string, clientBusiness: string, trustEndorsement: string, competitionTrend: string, conversionPath: string, appearanceBoundary: string} */
   executionReview: Record<string, unknown>;
   /** 方案摘要，一句话定位方案核心价值与目标 */
   summary: string;

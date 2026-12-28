@@ -64,9 +64,13 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSUIElement</key><true/>
 </dict>
 </plist>
 PLIST
+
+# 启动器以 GUI 身份运行，PATH 里没有 nvm / 便携 node，这里把 node 目录固化进去
+NODE_DIR="$(dirname "$(command -v node 2>/dev/null || echo /usr/local/bin/node)")"
 
 cat > "$APP_DIR/Contents/MacOS/launcher" <<LAUNCHER
 #!/bin/bash
@@ -74,7 +78,7 @@ cat > "$APP_DIR/Contents/MacOS/launcher" <<LAUNCHER
 MAC_ROOT="$ROOT"
 LOG="\$HOME/Library/Logs/liangce-workbench.log"
 URL="http://127.0.0.1:8080"
-export PATH="\$HOME/pg17/bin:\$HOME/pg16/bin:\$HOME/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$NODE_DIR:\$HOME/pg17/bin:\$HOME/pg16/bin:\$HOME/bin:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 mkdir -p "\$(dirname "\$LOG")"
 log() { echo "[\$(date '+%Y-%m-%d %H:%M:%S')] \$1" >> "\$LOG"; }
@@ -85,32 +89,65 @@ port_ready() {
   curl -fsS -o /dev/null --max-time 2 "\$1" 2>/dev/null
 }
 
-# 数据库可能没在运行（Mac 重启后），先拉起来
-if ! pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1; then
-  log "数据库未运行，启动 PostgreSQL"
-  if [ -d "\$HOME/pg-data" ] && command -v pg_ctl >/dev/null 2>&1; then
-    pg_ctl -D "\$HOME/pg-data" -l "\$HOME/pg-data/server.log" start >> "\$LOG" 2>&1 || true
-    sleep 2
+# 固定用 Chrome 打开（发布自动化也依赖真 Chrome），没有再用系统默认浏览器
+open_workbench() {
+  if [ -d "/Applications/Google Chrome.app" ]; then
+    open -a "Google Chrome" "\$URL" || open "\$URL"
+  else
+    open "\$URL"
   fi
+}
+
+# 单实例：重复双击只打开页面，不叠加后台进程
+PIDFILE="\$HOME/Library/Logs/liangce-launcher.pid"
+if [ -f "\$PIDFILE" ]; then
+  OLD_PID="\$(cat "\$PIDFILE" 2>/dev/null)"
+  if [ -n "\$OLD_PID" ] && [ "\$OLD_PID" != "\$\$" ] && kill -0 "\$OLD_PID" 2>/dev/null; then
+    log "已有实例在运行（PID \${OLD_PID}），直接打开页面"
+    open_workbench
+    exit 0
+  fi
+fi
+echo "\$\$" > "\$PIDFILE"
+
+# 数据库可能没在运行（Mac 重启后），先拉起来
+if ! nc -z 127.0.0.1 5432 >/dev/null 2>&1; then
+  log "数据库未运行，启动随包 PostgreSQL"
+  bash "\$MAC_ROOT/scripts-mac/start-postgres.sh" >> "\$LOG" 2>&1 || true
+  sleep 2
 fi
 
 if ! port_ready "\$URL"; then
   log "服务未运行，开始启动"
   cd "\$MAC_ROOT" || exit 1
-  bash scripts-mac/start-all.sh >> "\$LOG" 2>&1 &
+  bash scripts-mac/start-all.sh >> "\$LOG" 2>&1
 fi
 
-for i in \$(seq 1 60); do
+for i in \$(seq 1 90); do
   if port_ready "\$URL"; then
     log "服务就绪，打开浏览器"
-    open "\$URL"
-    exit 0
+    open_workbench
+    break
   fi
   sleep 1
 done
 
-log "等待超时，仍然打开浏览器"
-open "\$URL"
+if ! port_ready "\$URL"; then
+  log "等待超时，仍然打开浏览器"
+  open_workbench
+fi
+
+# 常驻守护：脚本型 app 一旦退出，系统会把它的服务一起结束，
+# 所以本程序保持运行。已设置 LSUIElement，不会出现在 Dock/不会跳图标。
+log "进入常驻守护"
+while true; do
+  sleep 60
+  if ! port_ready "\$URL"; then
+    log "服务中断，重新启动"
+    cd "\$MAC_ROOT" || exit 1
+    bash scripts-mac/start-all.sh >> "\$LOG" 2>&1
+  fi
+done
 LAUNCHER
 
 chmod +x "$APP_DIR/Contents/MacOS/launcher"
@@ -131,7 +168,7 @@ say "4/4 完成"
 
 cat <<EOF
 
-桌面已生成「$APP_NAME」，图标是良策 Logo。
+桌面已生成「${APP_NAME}」，图标是良策 Logo。
 
 双击后：
   服务没启动 → 自动启动（约 20~40 秒）

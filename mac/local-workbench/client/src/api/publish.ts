@@ -12,6 +12,7 @@ export interface PublishListParams {
   accountId?: string;
   status?: string;
   platform?: string;
+  clientId?: string;
 }
 
 export interface PublishCreateRequest {

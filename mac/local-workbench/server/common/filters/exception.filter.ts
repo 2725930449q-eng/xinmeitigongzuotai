@@ -1,5 +1,7 @@
 import { ExceptionFilter, Catch, ArgumentsHost, HttpException, HttpStatus, Logger } from '@nestjs/common';
 import type { Response } from 'express';
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { BusinessException } from '../interfaces/exception.interface';
 import { HTTP_STATUS_TO_RESPONSE_CODE_MAP, ResponseCode } from '../constants/api_response_code';
 import { ApiErrorResponse } from '../interfaces/api_response.interface';
@@ -72,6 +74,14 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           err?.stack,
           'GlobalExceptionFilter',
         );
+        try {
+          appendFileSync(
+            join(process.cwd(), 'logs', 'unhandled.log'),
+            `[${new Date().toISOString()}] ${err?.name || 'Error'}: ${err?.message || String(exception)}\n${err?.stack || ''}\n\n`,
+          );
+        } catch {
+          /* 日志文件不可写时忽略 */
+        }
       } catch {
         /* 日志失败不影响响应 */
       }

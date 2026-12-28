@@ -122,31 +122,71 @@ def _logged_in_now(page: Page) -> bool:
 
 def read_identity(page: Page) -> dict:
     """读取当前登录的抖音账号身份（昵称）。"""
-    nickname = {"value": ""}
+    names = set()
+    source = '未收到用户信息响应'
+    media_path = '/web/api/media/user/info'
+    from urllib.parse import urlsplit
+
+    def accept(value):
+        if not isinstance(value, str):
+            return
+        value = value.strip()
+        if value and value not in {'申请认证', '账号设置', '扫码登录', '退出登录', '个人中心', '切换账号'} and not any(c in value for c in ('\n', '\r', '…', '...')):
+            names.add(value)
 
     def on_response(response):
+        nonlocal source
         try:
-            if "/creator/pc/user/info" not in response.url:
+            url = urlsplit(response.url)
+            path = url.path.rstrip('/')
+            if url.hostname != 'creator.douyin.com' or not (path == media_path or path.endswith('/creator/pc/user/info')):
                 return
+            source = '用户信息响应无法解析'
             payload = response.json()
         except Exception:
             return
-        user = (payload or {}).get("user_info") or (payload or {}).get("user") or {}
-        name = user.get("nickname") or user.get("name") or ""
-        if name:
-            nickname["value"] = str(name)
+        if not response.ok or not isinstance(payload, dict) or payload.get('status_code', 0) not in (0, '0'):
+            source = '用户信息响应异常'
+            return
+        source = '响应中未识别到昵称'
+        if path == media_path:
+            user = payload.get('user')
+            if isinstance(user, dict):
+                accept(user.get('nickname'))
+            return
+        for node in (payload, payload.get('data')):
+            if not isinstance(node, dict):
+                continue
+            accept(node.get('nickname'))
+            for key in ('user_info', 'user', 'userInfo'):
+                user = node.get(key)
+                if isinstance(user, dict):
+                    accept(user.get('nickname') or user.get('nickName') or user.get('name'))
 
     page.on("response", on_response)
     try:
         page.goto(MANAGE_URL, wait_until="domcontentloaded")
         for _ in range(10):
-            time.sleep(2)
-            if nickname["value"]:
+            page.wait_for_timeout(800)
+            if names:
                 break
-    except Exception:
-        pass
+        if urlsplit(page.url).hostname != 'creator.douyin.com':
+            return {'nickname': '', 'reason': '未进入创作者中心'}
+        # 仅限顶部当前用户区，不在作品、评论或账号切换列表中找昵称。
+        selector = (':is(header, [role="banner"], [class^="creator-header" i]) '
+                    ':is([class*="user-info" i], [class*="userInfo" i], [class*="account-info" i]) '
+                    ':is([class*="nickname" i], [class*="user-name" i], [class*="userName" i]):visible')
+        for node in page.locator(selector).all():
+            if node.evaluate("el => !el.closest('button, [role=menu], [role=listbox], [role=dialog], [role=menuitem], li')"):
+                accept(node.inner_text(timeout=500))
+    finally:
+        page.remove_listener('response', on_response)
 
-    return {"nickname": nickname["value"]}
+    if len(names) == 1:
+        return {'nickname': next(iter(names))}
+    if names:
+        return {'nickname': '', 'reason': '检测到多个昵称，结果冲突'}
+    return {'nickname': '', 'reason': source + '，页面也未识别到昵称'}
 
 
 def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None, should_abort=None):
@@ -765,28 +805,8 @@ def run(video_path: str, title: str, description: str = "", tags: list = None, p
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
         ensure_login(page, login_timeout, on_qr_wait, should_abort)
-        if on_login:
-            # 临时发布：必须真的读到账号昵称才算登录成功。
-            # 平台登录页有时也带「内容管理」等字样，check_login 可能误判；
-            # 这里再等一轮，直到读到昵称或超时，避免对着登录页填表。
-            label = ""
-            waited = 0
-            while True:
-                try:
-                    identity = read_identity(page)
-                    label = str((identity or {}).get("nickname") or "").strip()
-                except Exception as exc:  # noqa: BLE001
-                    print(f"   读取账号昵称失败: {exc}")
-                if label:
-                    break
-                if waited >= login_timeout:
-                    raise RuntimeError("登录未完成：没读到账号昵称，请重新扫码后再试")
-                if should_abort and should_abort():
-                    raise RuntimeError("用户已取消")
-                time.sleep(5)
-                waited += 5
-                print(f"   等待扫码确认... ({waited}/{login_timeout}s)")
-            on_login(label)
+        from agent.nickname import check_before_upload
+        check_before_upload(page, read_identity, on_login, should_abort)
         upload_video(page, video_path)
         fill_title(page, title, description, tags)
         set_cover_default(page)

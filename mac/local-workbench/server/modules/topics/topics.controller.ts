@@ -15,6 +15,9 @@ import {
   TopicQueryDto,
   GenerateTopicDto,
   BulkTopicStatusDto,
+  BulkTopicDislikeDto,
+  DislikeQueryDto,
+  UpdateTopicDislikeDto,
 } from './topics.dto';
 import type { Topic, TopicListResponse, TopicGenerateResponse } from '@shared/api.interface';
 
@@ -25,6 +28,26 @@ export class TopicsController {
   @Get()
   async list(@Query() query: TopicQueryDto): Promise<TopicListResponse> {
     return this.topicsService.list(query);
+  }
+
+  @Get('dislikes')
+  async listDislikes(@Query() query: DislikeQueryDto) {
+    return this.topicsService.listDislikes(query.accountId, query.includeRevoked === 'true');
+  }
+
+  @Get('adoptions')
+  async listAdoptions(@Query('accountId') accountId?: string) {
+    return this.topicsService.listAdoptions(accountId || undefined);
+  }
+
+  @Patch('dislikes/:id')
+  async updateDislike(@Param('id') id: string, @Body() dto: UpdateTopicDislikeDto) {
+    return this.topicsService.updateDislike(id, dto);
+  }
+
+  @Post('bulk-dislike')
+  async bulkDislike(@Body() dto: BulkTopicDislikeDto) {
+    return this.topicsService.bulkDislike(dto);
   }
 
   @Get(':id')

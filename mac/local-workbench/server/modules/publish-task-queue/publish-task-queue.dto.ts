@@ -172,6 +172,28 @@ export class CreatePublishTaskBatchDto implements PublishTaskCreateBatchRequest 
   @IsOptional()
   @IsBoolean()
   force?: boolean;
+
+  /** 来自排期提醒：关联排期日期 YYYY-MM-DD 与槽位序号 */
+  @IsOptional()
+  @IsString()
+  scheduleDate?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(99)
+  scheduleSlotIndex?: number;
+
+  /** 幂等键：重复提交返回同一任务，不产生重复发布 */
+  @IsOptional()
+  @IsString()
+  idempotencyKey?: string;
+
+  /** 主动新增的额外发布，不抵消计划内排期需求 */
+  @IsOptional()
+  @IsBoolean()
+  isExtra?: boolean;
 }
 
 export class ClaimPublishTaskDto implements PublishTaskClaimRequest {

@@ -83,103 +83,6 @@ def _temp_profile_dir(cloud_id: str, platform: str) -> str:
     return str(target)
 
 
-def _profile_lock_state(profile_dir: str) -> str:
-    """判断浏览器 profile 目录是否正被占用：none / active / stale。
-
-    Chromium 会在 profile 目录放 SingletonLock（macOS/Linux 为符号链接，
-    目标格式 hostname-pid）。本机 pid 还活着说明有窗口或发布任务在用这个目录；
-    进程已退出则是上次崩溃残留的失效锁，可以清理。
-    """
-    lock = Path(profile_dir) / "SingletonLock"
-    try:
-        if not lock.exists() and not lock.is_symlink():
-            return "none"
-        if lock.is_symlink():
-            raw = os.readlink(lock)
-        else:
-            raw = lock.read_text("utf-8", errors="ignore").strip()
-    except Exception:
-        return "stale"
-    host, _, pid_text = raw.rpartition("-")
-    if not pid_text.isdigit():
-        return "stale"
-    if host and host != socket.gethostname():
-        return "stale"
-    try:
-        os.kill(int(pid_text), 0)
-        return "active"
-    except ProcessLookupError:
-        return "stale"
-    except PermissionError:
-        return "active"
-    except Exception:
-        return "stale"
-
-
-def _clear_profile_locks(profile_dir: str) -> None:
-    """清理失效的 Chromium 单实例锁文件（只删锁文件，不动登录数据）。"""
-    base = Path(profile_dir)
-    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket", "lockfile"):
-        target = base / name
-        try:
-            if target.is_symlink() or target.exists():
-                target.unlink()
-        except Exception:
-            pass
-
-
-def open_dashboard(account_id: str, platform: str):
-    """用该账号专属浏览器配置打开平台后台（抖音创作者中心 / 视频号助手）。
-
-    窗口保持到用户手动关闭；同一 profile 正被占用时拦截，避免踢掉登录态。
-    """
-    from publish import douyin, sph
-
-    module = douyin if platform == "douyin" else sph
-    profile = _profile_dir(account_id, platform)
-    lock_state = _profile_lock_state(profile)
-    if lock_state == "active":
-        print("❌ 该账号的浏览器配置正被已打开的后台窗口或发布任务占用，请先关闭窗口或等任务结束")
-        sys.exit(2)
-    if lock_state == "stale":
-        print("🧹 检测到上次异常退出残留的失效锁，已清理后重新打开")
-        _clear_profile_locks(profile)
-
-    url = getattr(module, "MANAGE_URL", None) or getattr(module, "PLATFORM_URL", None)
-    if not url:
-        print("❌ 该平台没有配置后台地址")
-        sys.exit(2)
-
-    print(f"🌐 正在打开后台窗口（{platform}）：{url}")
-    print(f"📂 使用独立 profile: {profile}")
-    pw, context, page = module.launch_context(headless=False, profile_dir=profile)
-    try:
-        page.goto(url, wait_until="domcontentloaded")
-        try:
-            page.wait_for_load_state("domcontentloaded", timeout=15000)
-        except Exception:
-            pass
-        print("✅ 后台窗口已打开，使用完毕后直接关闭浏览器窗口即可（脚本会自动退出）")
-        # 等待用户关闭全部窗口：页面关闭或 context 无页面时退出
-        while True:
-            time.sleep(1)
-            try:
-                pages = [p for p in context.pages if not p.is_closed()]
-                if not pages or page.is_closed():
-                    break
-            except Exception:
-                break
-    finally:
-        try:
-            context.close()
-        except Exception:
-            pass
-        try:
-            pw.stop()
-        except Exception:
-            pass
-
-
 def _enqueue_cloud(item: dict):
     platform = PLATFORM_TO_LOCAL.get(item.get("platform"), item.get("platform"))
     # 同一云端任务只入队一次，避免崩溃恢复后重复执行
@@ -315,6 +218,9 @@ def run_loop(once: bool = False):
     task_store.init_db()
     install_cloud_log()
     interval = int(config.get("poll_interval", 15))
+    from publish import douyin
+    from agent import nickname
+    print(f'发布核验已加载 pid={os.getpid()} douyin={douyin.read_identity.__code__.co_firstlineno} upload_guard={nickname.check_before_upload.__code__.co_firstlineno} media_info={"/web/api/media/user/info" in douyin.read_identity.__code__.co_consts}')
 
     # 启动自愈：清理上次异常退出的残留，把卡住的云端任务放回队列
     cleaned = task_store.reset_running_on_startup()
@@ -391,93 +297,188 @@ def login_account(account_id: str, platform: str):
 
     pw, context, page = module.launch_context(headless=False, profile_dir=profile)
     try:
-        # ensure_login 内部已包含扫码等待与检测；它正常返回就说明登录成功。
-        # 不要再用 check_login 复查一次——那会重新跳转页面，刚登录完页面还没加载好，
-        # 很容易被判成未登录，导致"浏览器立刻关闭且状态不更新"。
-        ok = False
-        try:
-            module.ensure_login(page)
-            ok = True
-        except Exception as e:
-            print(f"⚠️ 登录流程异常: {e}")
-            # 常见于扫码后页面自我跳转打断检测；稍等后复查几次再判定
-            for attempt in range(4):
-                time.sleep(3)
-                try:
-                    if module.check_login(page):
-                        ok = True
-                        break
-                except Exception:
-                    continue
-            if not ok:
-                print("   复查仍未通过，判定为未登录")
-
-        # ---- 身份核对：确认登录的是"这个账号"，而不是别的账号 ----
-        remark = ""
-        if ok:
-            try:
-                identity = module.read_identity(page)
-            except Exception as e:
-                identity = {}
-                print(f"⚠️ 读取账号身份失败: {e}")
-
-            expected_name = ""
-            expected_sph_id = ""
-            try:
-                client = CloudClient()
-                detail = client._request("GET", f"/api/review-accounts/{account_id}")
-                expected_name = (detail.get("account") or {}).get("accountName") or ""
-                for binding in detail.get("bindings") or []:
-                    if binding.get("platform") == ("shipinhao" if platform == "sph" else platform):
-                        expected_sph_id = (binding.get("profileUrl") or "").strip()
-            except Exception as e:
-                print(f"⚠️ 读取账号档案失败，跳过身份核对: {e}")
-
-            actual_name = ((identity or {}).get("nickname") or "").strip()
-            actual_sph_id = ((identity or {}).get("sph_id") or "").strip()
-
-            matched = None  # True/False/None(未知)
-            if expected_sph_id and actual_sph_id:
-                matched = expected_sph_id == actual_sph_id
-            elif expected_name and actual_name:
-                matched = expected_name in actual_name or actual_name in expected_name
-
-            if matched is True:
-                print(f"🆔 身份核对通过：{actual_name or '（未读到昵称）'} {actual_sph_id}")
-            elif matched is False:
-                ok = False
-                detail_text = f"视频号ID {actual_sph_id}" if actual_sph_id else "昵称不一致"
-                remark = (
-                    f"当前浏览器登录的是「{actual_name or '未知'}」（{detail_text}），"
-                    f"与本账号「{expected_name or expected_sph_id}」不一致，请清空登录态后重新扫码"
-                )
-                print(f"❌ {remark}")
-            else:
-                remark = "已登录，但未能读取平台账号身份，建议人工确认登录的是本账号"
-                print("⚠️ 身份未知，仅备注提醒")
-
-        status = "logged_in" if ok else "pending_qr"
-        print(f"{'✅ 登录成功' if ok else '⚠️ 仍未检测到登录'}（{platform}）")
-
+        from agent.nickname import inspect_account, needs_login
+        from playwright.sync_api import Error as BrowserError
+        from urllib.parse import urlsplit
         client = CloudClient()
-        if client.available():
-            try:
-                # 工作台只认 douyin / shipinhao，本地用的是 sph
-                cloud_platform = "shipinhao" if platform == "sph" else platform
-                client.report_login(cloud_platform, status, account_id=account_id, remark=remark)
-                print("📡 登录态已上报工作台")
-            except Exception as e:
-                print(f"⚠️ 上报失败: {e}")
-        else:
-            print("⚠️ 工作台地址未配置，未上报")
-        # 留一点时间让页面加载完、让用户确认登录结果，再关闭
-        # 登录成功后只需短暂停留确认结果；未登录/失败仍留 10 秒供用户查看
-        wait_seconds = 8 if ok else 10
-        print(f"   {wait_seconds} 秒后关闭浏览器...")
-        time.sleep(wait_seconds)
+        target = douyin.MANAGE_URL if platform == 'douyin' else sph.PLATFORM_URL
+        markers = ('内容管理', '作品发布', '数据中心', '作品管理') if platform == 'douyin' else ('视频管理', '发表视频', '视频号ID', '昨日数据', '内容管理')
+        cloud_platform = 'shipinhao' if platform == 'sph' else platform
+        try:
+            page.goto(target, wait_until='domcontentloaded')
+        except BrowserError:
+            # 扫码跳转或手动关闭；由下方检查仍打开的标签页。
+            pass
+        while context.pages:
+            for tab in reversed(context.pages):
+                try:
+                    if tab.is_closed() or urlsplit(tab.url).hostname != urlsplit(target).hostname:
+                        continue
+                    if needs_login(tab):
+                        continue
+                    text = '\n'.join(frame.locator('body').inner_text(timeout=500)
+                                     for frame in tab.frames if urlsplit(frame.url).hostname == urlsplit(target).hostname)
+                    if any(x in text for x in ('二维码已失效', '二维码已过期', '微信扫一扫', '扫码登录', '请重新登录')):
+                        continue
+                    if not any(x in text for x in markers):
+                        continue
+                    status, remark = inspect_account(client, account_id, module, tab)
+                    if tab.is_closed() or status == 'pending_qr':
+                        continue
+                    print(remark or '账号昵称核对通过')
+                    try:
+                        if client.available():
+                            client.report_login(cloud_platform, status, account_id=account_id, remark=remark)
+                    except Exception as exc:
+                        print(f'登录态上报失败：{exc}')
+                    # 已得到核验结论，成功或失败均结束本次手动登录。
+                    return
+                except BrowserError:
+                    continue
+            # 让 Playwright 处理关闭和新标签事件；不刷新二维码，不设总时限。
+            if context.pages:
+                try:
+                    context.pages[-1].wait_for_timeout(500)
+                except BrowserError:
+                    if not context.pages:
+                        return
     finally:
-        context.close()
-        pw.stop()
+        try:
+            context.close()
+        finally:
+            pw.stop()
+
+
+_PROFILE_LOCK_FILES = ("SingletonLock", "SingletonCookie", "SingletonSocket")
+
+
+def _clear_profile_locks(profile: str) -> None:
+    """清掉 Chromium 单实例锁文件；失败只记日志，不影响后续启动。"""
+    for lock_name in _PROFILE_LOCK_FILES:
+        target = Path(profile) / lock_name
+        try:
+            if target.is_symlink() or target.exists():
+                target.unlink()
+                print(f"🧹 已清理锁文件: {lock_name}")
+        except Exception as e:
+            print(f"⚠️ 清理锁文件 {lock_name} 失败: {e}")
+
+
+def _profile_lock_state(profile: str) -> tuple[str, str]:
+    """判断 profile 目录是否被占用。
+
+    返回 (state, message)：
+    - none   ：没有锁文件，可直接启动
+    - stale  ：有锁文件但归属进程已退出（或来自别的主机），可安全清理
+    - active ：归属进程仍在运行，不能动，避免打断正在进行的发布任务
+    """
+    lock = Path(profile) / "SingletonLock"
+    socket_lock = Path(profile) / "SingletonSocket"
+    if not (lock.is_symlink() or lock.exists()):
+        if socket_lock.exists():
+            return "stale", f"只剩残余 {socket_lock.name}，没有活跃锁"
+        return "none", "没有锁文件"
+
+    raw = ""
+    try:
+        raw = os.readlink(lock)
+    except OSError:
+        try:
+            raw = lock.read_text(encoding="utf-8", errors="ignore").strip()
+        except Exception:
+            raw = ""
+
+    host, _, tail = raw.rpartition("-")
+    if host and host != socket.gethostname():
+        return "stale", f"锁来自另一台主机（{host}），本机可安全清理"
+    if not tail.isdigit():
+        return "stale", f"锁内容无法解析（{raw or '空'}），按失效锁处理"
+
+    pid = int(tail)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return "stale", f"锁归属进程 {pid} 已退出，锁已失效"
+    except PermissionError:
+        return "active", f"锁归属进程 {pid} 存活（无权限探测，按占用处理）"
+    except OSError:
+        return "stale", f"锁归属进程 {pid} 状态未知，按失效锁处理"
+    return "active", f"锁归属进程 {pid} 仍在运行"
+
+
+def open_dashboard(account_id: str, platform: str):
+    """用该账号专属的浏览器 profile 打开对应平台创作者后台，不自动关闭，等待用户手动关闭浏览器。"""
+    from publish import douyin, sph
+
+    module = douyin if platform == "douyin" else sph
+    target_url = douyin.MANAGE_URL if platform == "douyin" else sph.PLATFORM_URL
+    profile = _profile_dir(account_id, platform)
+    print(f"📂 使用独立 profile: {profile}")
+
+    # 同一个账号+平台共用一个浏览器目录，重复点击「查看后台」时不能盲目再拉起：
+    # 两个 Chromium 争抢同一 profile 会互相踢掉登录态、打断正在执行的发布任务。
+    lock_state, lock_detail = _profile_lock_state(profile)
+    if lock_state == "active":
+        print(f"⚠️ 该账号的浏览器目录正在使用中：{lock_detail}")
+        print("   可能后台窗口还开着，或正在执行发布任务。为避免争抢同一 profile，")
+        print("   本次不重复拉起，请直接使用已打开的浏览器窗口。")
+        return
+    if lock_state == "stale":
+        print(f"🧹 发现失效锁：{lock_detail}，清理后重新打开")
+        _clear_profile_locks(profile)
+
+    print(f"🌐 正在打开后台页面: {target_url}")
+
+    pw, context, page = module.launch_context(headless=False, profile_dir=profile)
+    closed = False
+
+    def _on_close(*_args):
+        nonlocal closed
+        closed = True
+
+    try:
+        context.on("close", _on_close)
+    except Exception:
+        pass
+
+    try:
+        try:
+            from agent.nickname import inspect_account
+            client = CloudClient()
+            status, remark = inspect_account(client, account_id, module, page)
+            print(remark or '账号昵称核对通过')
+            if client.available():
+                client.report_login('shipinhao' if platform == 'sph' else platform,
+                                    status, account_id=account_id, remark=remark)
+        except Exception as e:
+            print(f"⚠️ 打开后台页面异常（用户仍可在浏览器中继续操作）: {e}")
+
+        print("✅ 后台浏览器已打开，等待用户手动关闭浏览器窗口...")
+        while not closed:
+            try:
+                pages = context.pages
+            except Exception:
+                break
+            if not pages:
+                break
+            active_page = next((p for p in pages if not p.is_closed()), None)
+            if active_page is None:
+                break
+            try:
+                active_page.wait_for_timeout(500)
+            except Exception:
+                time.sleep(0.3)
+    finally:
+        try:
+            context.close()
+        except Exception:
+            pass
+        try:
+            pw.stop()
+        except Exception:
+            pass
+        _clear_profile_locks(profile)
+        print("👋 后台浏览器已关闭，进程退出")
 
 
 def main():
@@ -488,13 +489,7 @@ def main():
     parser.add_argument("--report-login", action="store_true", help="检测并上报云端登录态")
     parser.add_argument("--list-accounts", action="store_true", help="列出工作台账号档案")
     parser.add_argument("--login-account", default=None, metavar="ACCOUNT_ID", help="指定账号登录")
-    parser.add_argument("--open-dashboard", default=None, metavar="ACCOUNT_ID", help="打开指定账号的平台后台")
-    parser.add_argument(
-        "--dashboard-platform",
-        default="douyin",
-        choices=["douyin", "sph", "shipinhao"],
-        help="配合 --open-dashboard",
-    )
+    parser.add_argument("--open-dashboard", action="store_true", help="配合 --login-account，打开对应平台创作者后台查看数据")
     # 工作台用 shipinhao，代理内部用 sph，两个都接受，避免参数名不一致导致进程秒退
     parser.add_argument(
         "--login-platform",
@@ -520,11 +515,10 @@ def main():
     if args.login_account:
         # 统一成内部平台名：shipinhao → sph
         login_platform = "sph" if args.login_platform == "shipinhao" else args.login_platform
-        login_account(args.login_account, login_platform)
-        return
-    if args.open_dashboard:
-        dash_platform = "sph" if args.dashboard_platform == "shipinhao" else args.dashboard_platform
-        open_dashboard(args.open_dashboard, dash_platform)
+        if args.open_dashboard:
+            open_dashboard(args.login_account, login_platform)
+        else:
+            login_account(args.login_account, login_platform)
         return
     if args.list:
         cmd_list()

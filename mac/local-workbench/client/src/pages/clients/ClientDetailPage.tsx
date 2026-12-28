@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { boundedOrganizeRequest, OrganizeWaitTimeout, ORGANIZE_WAIT_LIMIT_MS, organizeWaitMessage } from '@client/src/lib/organize-progress';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { AudioMaterial } from '@client/src/components/AudioMaterial';
 import { toast } from 'sonner';
-import { ArrowLeft, Pencil, Upload, Trash2, FileText, Sparkles, Plus, Download, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Pencil, Upload, Trash2, FileText, Sparkles, Plus, Download, Loader2, CheckCircle2, AlertTriangle, Users, UserRound } from 'lucide-react';
 import { extractErrorMessage } from '@client/src/utils/error-message';
 import { Card, CardContent, CardHeader, CardTitle } from '@client/src/components/ui/card';
 import { Button } from '@client/src/components/ui/button';
@@ -13,7 +14,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Label } from '@client/src/components/ui/label';
 import { getById, update, getDocuments, uploadDocument, deleteDocument, organizeClient, saveClientKnowledge, saveKnowledgeDocument, saveClientNotes } from '@client/src/api/clients';
 import type { ClientKnowledgeSummary } from '@client/src/api/clients';
-import type { ClientCreateRequest, ClientDocument } from '@shared/api.interface';
+import type { ClientCreateRequest, ClientDocument, ProfilePendingDiff } from '@shared/api.interface';
+import { listPersonas, createPersona, type PersonaSummary } from '@client/src/api/personas';
+import { listPendingDiffs, resolvePendingDiff } from '@client/src/api/profile';
 import { showConfirm } from '@client/src/lib/local-ui';
 
 type Category = { title: string; content: string };
@@ -78,10 +81,49 @@ const ClientWorkspace: React.FC<{ clientId: string }> = ({ clientId }) => {
     return () => clearInterval(timer);
   }, [organizeStatus, organizeStartedAt]);
   const [editOpen, setEditOpen] = useState(false);
+  const [personaOpen, setPersonaOpen] = useState(false);
+  const [personaName, setPersonaName] = useState('');
+  const [personaRole, setPersonaRole] = useState('');
   const [editForm, setEditForm] = useState<ClientCreateRequest>(emptyForm);
   const { data: client, isLoading, isError } = useQuery({ queryKey: ['client-detail', clientId], queryFn: () => getById(clientId), enabled: !!clientId });
   const { data: docsData, isLoading: docsLoading, isError: docsError } = useQuery({ queryKey: ['client-documents', clientId], queryFn: () => getDocuments(clientId), enabled: !!clientId });
   const documents = docsData?.items ?? [];
+  // 该客户的人物志（不在客户下复制人物数据，仅建立归属）与方案合并差异
+  const { data: personasData, isLoading: personasLoading } = useQuery({
+    queryKey: ['personas', 'client', clientId],
+    queryFn: () => listPersonas(clientId),
+    enabled: !!clientId,
+  });
+  const clientPersonas: PersonaSummary[] = personasData?.items ?? [];
+  const { data: diffData } = useQuery({
+    queryKey: ['profile-diffs', 'client', clientId],
+    queryFn: () => listPendingDiffs({ clientId, status: 'pending' }),
+    enabled: !!clientId,
+  });
+  const clientDiffs: ProfilePendingDiff[] = diffData?.items ?? [];
+  const resolveDiffMutation = useMutation({
+    mutationFn: (payload: { id: string; action: 'adopt' | 'keep' | 'ignore' }) =>
+      resolvePendingDiff(payload.id, payload.action),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['profile-diffs'] });
+      queryClient.invalidateQueries({ queryKey: ['client-detail', clientId] });
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      toast.success('差异已处理');
+    },
+    onError: (error: unknown) => toast.error(extractErrorMessage(error, '处理失败')),
+  });
+  const createPersonaMutation = useMutation({
+    mutationFn: () => createPersona({ name: personaName.trim(), role: personaRole.trim(), clientId }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['personas'] });
+      setPersonaOpen(false);
+      setPersonaName('');
+      setPersonaRole('');
+      toast.success('人物已创建，接下来可导入访谈、录音或逐字稿');
+    },
+    onError: (error: unknown) => toast.error(extractErrorMessage(error, '创建人物失败')),
+  });
   // Persisted customer data, not mutation output, is the source of truth after refresh.
   const persisted = client?.kbSummary as ClientKnowledgeSummary | undefined;
   const categories = draft?.categories ?? (persisted ? categoriesFrom(persisted) : []);
@@ -194,6 +236,7 @@ const ClientWorkspace: React.FC<{ clientId: string }> = ({ clientId }) => {
   return <div className="p-6 space-y-4">
     <div className="flex items-start justify-between gap-4"><div className="flex gap-3 items-center"><Button variant="ghost" size="icon" aria-label="返回客户列表" onClick={() => navigate('/clients')}><ArrowLeft size={18} /></Button><div><h1 className="text-[22px] font-bold">{client.clientName}</h1><p className="text-sm text-muted-foreground">上传原始资料 → 补充文字 → 整理分类 → 编辑保存 / 沉淀文档</p></div></div><Button variant="outline" disabled={knowledgeBusy || busy} onClick={() => { const form = { ...emptyForm, clientName: client.clientName, remark: client.remark }; legacyFields.forEach(({ key }) => { form[key] = client[key] ?? ''; }); setEditForm(form); setEditOpen(true); }}><Pencil size={14} />编辑基本信息</Button></div>
     <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Upload size={18} />原始资料与文字补充</CardTitle></CardHeader><CardContent className="space-y-4">
+      <AudioMaterial key={clientId} disabled={busy || knowledgeBusy} save={async file=>{const result=await uploadDocument(clientId,file); refreshDocuments(); if(result.parseStatus==='failed') throw new Error('逐字稿已保存，资料解析失败，请检查原文件');}} />
       <input ref={fileInputRef} type="file" multiple accept=".pdf,.docx,.xlsx,.xls,.pptx,.txt,.md" className="hidden" disabled={busy || knowledgeBusy} onChange={(e) => void selectFiles(e.target.files)} />
       <div className={`rounded-lg border-2 border-dashed p-6 text-center ${isDragOver ? 'border-primary bg-primary/5' : 'border-border'}`} onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }} onDragLeave={() => setIsDragOver(false)} onDrop={(e) => { e.preventDefault(); setIsDragOver(false); void selectFiles(e.dataTransfer.files); }}>
         <Button variant="outline" onClick={() => fileInputRef.current?.click()} disabled={busy || knowledgeBusy}><Upload size={16} />{busy ? '正在逐个上传…' : '选择多个文件 / 拖拽到此处'}</Button><p className="text-xs text-muted-foreground mt-3">支持 PDF、DOCX、XLSX、XLS、PPTX、TXT、MD。原始文件保留，不因整理被覆盖。</p><p className="text-xs text-amber-400 mt-2">.doc 请先转换为 .docx；扫描 PDF 的 OCR 尚未接通，请先 OCR 为可选中文字的 PDF 或文本。</p>
@@ -220,6 +263,44 @@ const ClientWorkspace: React.FC<{ clientId: string }> = ({ clientId }) => {
       {notesMutation.isError && <p role="alert" className="text-sm text-destructive">{extractErrorMessage(notesMutation.error, '文字保存失败，输入已保留')}</p>}
       {organizeMutation.isError && <p role="alert" className="text-sm text-destructive">{extractErrorMessage(organizeMutation.error, '整理失败，请检查 AI 配置后重试')}</p>}
     </CardContent></Card>
+    <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><Users size={18} />人物志（该客户名下 {clientPersonas.length} 人）</CardTitle></CardHeader><CardContent className="space-y-3">
+      <p className="text-xs text-muted-foreground">同一客户可有多个人物；人物志归属客户项目统一管理，同一人物可被同客户下多个账号关联并设置主要出镜人物。脚本创作时主要出镜人物按本人资料与口吻参与，其余人物只作对比视角或配角，人物私密内容不会作为公开脚本素材。</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="outline" onClick={() => { setPersonaName(''); setPersonaRole(''); setPersonaOpen(true); }}><Plus size={14} />新建人物志</Button>
+        <Button size="sm" variant="ghost" asChild><Link to="/knowledge/personas">查看全部人物志</Link></Button>
+      </div>
+      {personasLoading ? <p className="text-sm text-muted-foreground">加载中…</p> : clientPersonas.length === 0 ? <p className="text-sm text-muted-foreground">该客户暂无人物志。点击「新建人物志」创建后，可上传访谈、录音或逐字稿提取人物事件、原话与表达风格。</p> : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {clientPersonas.map((p) => (
+            <Link key={p.id} to={`/knowledge/personas/${p.id}`} className="rounded-lg border border-border p-3 hover:border-primary/50 transition-colors block">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-medium flex items-center gap-1.5"><UserRound size={14} />{p.name}{p.role ? <span className="text-xs text-muted-foreground font-normal">（{p.role}）</span> : null}</div>
+                <span className="text-[11px] text-muted-foreground whitespace-nowrap">已关联 {p.accountCount} 个账号</span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{p.positioning || p.summary || '尚未生成人物卡，点击进入导入素材'}</p>
+              <div className="flex flex-wrap gap-2 mt-2 text-[11px] text-muted-foreground">
+                <span>{p.episodeCount} 事件</span><span>{p.quoteCount} 原话</span><span>{p.sourceCount} 素材</span>
+              </div>
+            </Link>
+          ))}
+        </div>
+      )}
+    </CardContent></Card>
+    {clientDiffs.length > 0 && <Card><CardHeader><CardTitle className="text-base flex items-center gap-2"><AlertTriangle size={18} className="text-amber-500" />历史立项方案合并差异待确认（{clientDiffs.length}）</CardTitle></CardHeader><CardContent className="space-y-3">
+      <p className="text-xs text-muted-foreground">合并历史立项方案时发现与现有人工资料不一致，系统未自动覆盖。请选择采用方案内容、保留现有内容或忽略。</p>
+      {clientDiffs.map((d) => <div key={d.id} className="rounded-md border border-amber-300 bg-amber-50/60 p-3 space-y-2 text-xs">
+        <div className="font-medium text-slate-800">{d.fieldLabel || d.fieldKey}</div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+          <div className="rounded bg-white/70 p-2 whitespace-pre-wrap break-words"><div className="text-muted-foreground mb-1">原立项方案内容</div>{d.sourceValue || '（空）'}</div>
+          <div className="rounded bg-white/70 p-2 whitespace-pre-wrap break-words"><div className="text-muted-foreground mb-1">当前人工内容</div>{d.currentValue || '（空）'}</div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" disabled={resolveDiffMutation.isPending} onClick={() => resolveDiffMutation.mutate({ id: d.id, action: 'adopt' })}>采用方案内容</Button>
+          <Button size="sm" variant="outline" disabled={resolveDiffMutation.isPending} onClick={() => resolveDiffMutation.mutate({ id: d.id, action: 'keep' })}>保留现有内容</Button>
+          <Button size="sm" variant="ghost" disabled={resolveDiffMutation.isPending} onClick={() => resolveDiffMutation.mutate({ id: d.id, action: 'ignore' })}>忽略</Button>
+        </div>
+      </div>)}
+    </CardContent></Card>}
     <Card><CardHeader><CardTitle className="text-base">分类知识 · 可编辑</CardTitle></CardHeader><CardContent className="space-y-4">
       {!persisted && !draft && <p className="text-sm text-muted-foreground">尚未整理。上传资料或补充文字后，一键生成分类内容框。</p>}
       {categories.map((category, index) => <div key={index} className="rounded-lg border border-border p-4 space-y-3"><div className="flex gap-2"><Input aria-label={`分类 ${index + 1} 标题`} value={category.title} disabled={knowledgeBusy} onChange={(e) => changeCategories(categories.map((c, i) => i === index ? { ...c, title: e.target.value } : c))} /><Button variant="ghost" size="icon" aria-label={`删除分类 ${index + 1}`} disabled={knowledgeBusy} onClick={() => changeCategories(categories.filter((_, i) => i !== index))}><Trash2 size={16} /></Button></div><Textarea aria-label={`分类 ${index + 1} 内容`} value={category.content} rows={6} disabled={knowledgeBusy} onChange={(e) => changeCategories(categories.map((c, i) => i === index ? { ...c, content: e.target.value } : c))} /></div>)}
@@ -232,6 +313,7 @@ const ClientWorkspace: React.FC<{ clientId: string }> = ({ clientId }) => {
     <Card><CardHeader><CardTitle className="text-base">原始资料（{originalDocs.length}）</CardTitle></CardHeader><CardContent className="space-y-3">{docsLoading ? <p>加载中…</p> : docsError ? <p role="alert" className="text-destructive">资料加载失败，请刷新重试</p> : originalDocs.length ? originalDocs.map(renderDoc) : <p className="text-sm text-muted-foreground">暂无资料，先上传文档或补充文字。</p>}</CardContent></Card>
     <Card><CardHeader><CardTitle className="text-base">客户沉淀文档（{knowledgeDocs.length}）</CardTitle></CardHeader><CardContent className="space-y-3">{knowledgeDocs.length ? knowledgeDocs.map(renderDoc) : <p className="text-sm text-muted-foreground">尚未创建沉淀文档。分类整理完成后可单独存为文档。</p>}</CardContent></Card>
     <details className="rounded-lg border border-border bg-card p-4"><summary className="cursor-pointer text-sm text-muted-foreground">传统档案字段（兼容保留）与名下账号</summary><div className="grid md:grid-cols-2 gap-4 mt-4">{[{ key: 'remark' as const, label: '开放备注 / 资料说明' }, ...legacyFields].map(({ key, label }) => <div key={key}><p className="text-xs text-muted-foreground">{label}</p><p className="text-sm whitespace-pre-wrap break-words">{client[key] || '未填写'}</p></div>)}</div><div className="mt-4 text-sm">名下账号（{client.accounts?.length ?? 0}）<div className="flex flex-wrap gap-3 mt-2">{client.accounts?.map((account) => <Link className="text-primary hover:underline" key={account.id} to={`/accounts/${account.id}`}>{account.accountName}</Link>)}</div></div></details>
+    <Dialog open={personaOpen} onOpenChange={setPersonaOpen}><DialogContent className="max-w-md"><DialogHeader><DialogTitle>新建人物志</DialogTitle></DialogHeader><div className="space-y-4"><p className="text-xs text-muted-foreground">人物将归属到当前客户「{client.clientName}」，创建后可进入人物志详情页上传访谈、录音或逐字稿。</p><div className="space-y-2"><Label htmlFor="client-persona-name">姓名</Label><Input id="client-persona-name" value={personaName} onChange={(e) => setPersonaName(e.target.value)} placeholder="例如：吕总" /></div><div className="space-y-2"><Label htmlFor="client-persona-role">角色</Label><Input id="client-persona-role" value={personaRole} onChange={(e) => setPersonaRole(e.target.value)} placeholder="例如：创始人 / 出镜人" /></div></div><DialogFooter><Button variant="outline" type="button" onClick={() => setPersonaOpen(false)}>取消</Button><Button type="button" disabled={!personaName.trim() || createPersonaMutation.isPending} onClick={() => createPersonaMutation.mutate()}>{createPersonaMutation.isPending ? '创建中…' : '创建'}</Button></DialogFooter></DialogContent></Dialog>
     <Dialog open={editOpen} onOpenChange={setEditOpen}><DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>编辑客户基本信息</DialogTitle></DialogHeader><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!editForm.clientName.trim()) { toast.error('请输入客户名称'); return; } editMutation.mutate(); }}><div className="space-y-2"><Label>客户名称 *</Label><Input required value={editForm.clientName} onChange={(e) => setEditForm({ ...editForm, clientName: e.target.value })} /></div><div className="space-y-2"><Label>开放备注 / 资料说明</Label><Textarea rows={4} value={editForm.remark ?? ''} onChange={(e) => setEditForm({ ...editForm, remark: e.target.value })} /></div><details className="border border-border rounded p-3"><summary className="text-sm cursor-pointer text-muted-foreground">传统档案字段（选填）</summary><div className="grid md:grid-cols-2 gap-4 mt-4">{legacyFields.map(({ key, label }) => <div className="space-y-2" key={key}><Label>{label}</Label><Textarea value={editForm[key] ?? ''} onChange={(e) => setEditForm({ ...editForm, [key]: e.target.value })} rows={3} /></div>)}</div></details><DialogFooter><Button variant="outline" type="button" onClick={() => setEditOpen(false)}>取消</Button><Button type="submit" disabled={editMutation.isPending}>{editMutation.isPending ? '保存中…' : '保存'}</Button></DialogFooter></form></DialogContent></Dialog>
   </div>;
 };
