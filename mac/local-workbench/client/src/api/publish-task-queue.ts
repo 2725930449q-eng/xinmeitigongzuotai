@@ -106,8 +106,10 @@ export interface LoginMatrixItem {
   shipinhao: { status: string; detectedAt?: string; remark?: string };
 }
 
-export async function refreshLogin(accountId: string, platform: string): Promise<string> {
-  const res = await axiosForBackend.post('/api/publish-task-queue/login-refresh', { accountId, platform }, { timeout: 70000 });
+export type LoginRefreshStatus = 'logged_in' | 'pending_qr' | 'unknown' | 'busy' | 'error';
+export async function refreshLogin(accountId: string, platform: string): Promise<LoginRefreshStatus> {
+  const res = await axiosForBackend.post('/api/publish-task-queue/login-refresh', { accountId, platform }, { timeout: 100000 });
+  if (res.data.status === 'error') throw new Error(res.data.remark || '检测异常');
   return res.data.status;
 }
 

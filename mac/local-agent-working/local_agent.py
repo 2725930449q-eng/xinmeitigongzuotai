@@ -8,7 +8,8 @@ import argparse
 import json
 import time
 import os
-import socket
+from urllib.parse import urlsplit
+from agent.browser_profile import ROOT, ProfileBusyError
 import subprocess
 import sys
 
@@ -67,11 +68,11 @@ def _cleanup_stale_temp(max_age_hours: int = 2) -> int:
 
 def _profile_dir(account_id: str, platform: str) -> str:
     """每个账号每个平台一份独立浏览器数据目录，避免多账号串号。"""
-    base = Path(__file__).parent / "browser_profiles"
-    safe_account = (account_id or "default").replace("/", "_").replace("\\", "_")
-    target = base / safe_account / platform
-    target.mkdir(parents=True, exist_ok=True)
-    return str(target)
+    import re
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', account_id) or platform not in ('douyin', 'sph'):
+        raise ValueError('账号或平台无效')
+    # 启动器统一选择实际目录；不能先创建空目录遮蔽旧版目录。
+    return str(ROOT / account_id / platform)
 
 
 def _temp_profile_dir(cloud_id: str, platform: str) -> str:
@@ -220,7 +221,9 @@ def run_loop(once: bool = False):
     interval = int(config.get("poll_interval", 15))
     from publish import douyin
     from agent import nickname
-    print(f'发布核验已加载 pid={os.getpid()} douyin={douyin.read_identity.__code__.co_firstlineno} upload_guard={nickname.check_before_upload.__code__.co_firstlineno} media_info={"/web/api/media/user/info" in douyin.read_identity.__code__.co_consts}')
+    from publish import sph
+    guarded = all('check_before_upload' in mod.run.__code__.co_names for mod in (douyin, sph))
+    print(f'发布核验已加载 pid={os.getpid()} profile_guard=directory-v2 upload_guard={guarded} media_info={"/web/api/media/user/info" in douyin.read_identity.__code__.co_consts}')
 
     # 启动自愈：清理上次异常退出的残留，把卡住的云端任务放回队列
     cleaned = task_store.reset_running_on_startup()
@@ -295,13 +298,23 @@ def login_account(account_id: str, platform: str):
     print(f"📂 使用独立 profile: {profile}")
     print("🌐 正在打开浏览器，请在页面内完成扫码登录...")
 
-    pw, context, page = module.launch_context(headless=False, profile_dir=profile)
+    try:
+        pw, context, page = module.launch_context(headless=False, profile_dir=profile)
+    except ProfileBusyError as exc:
+        print(str(exc))
+        return
+    except Exception as exc:
+        remark = '浏览器启动失败，请检查环境：' + type(exc).__name__
+        print(remark)
+        client = CloudClient()
+        if client.available():
+            client.report_login('shipinhao' if platform == 'sph' else platform, 'unknown', account_id=account_id, remark=remark)
+        return
     try:
         from agent.nickname import inspect_account, needs_login
         from playwright.sync_api import Error as BrowserError
-        from urllib.parse import urlsplit
         client = CloudClient()
-        target = douyin.MANAGE_URL if platform == 'douyin' else sph.PLATFORM_URL
+        target = douyin.HOME_URL if platform == 'douyin' else sph.PLATFORM_URL
         markers = ('内容管理', '作品发布', '数据中心', '作品管理') if platform == 'douyin' else ('视频管理', '发表视频', '视频号ID', '昨日数据', '内容管理')
         cloud_platform = 'shipinhao' if platform == 'sph' else platform
         try:
@@ -316,8 +329,7 @@ def login_account(account_id: str, platform: str):
                         continue
                     if needs_login(tab):
                         continue
-                    text = '\n'.join(frame.locator('body').inner_text(timeout=500)
-                                     for frame in tab.frames if urlsplit(frame.url).hostname == urlsplit(target).hostname)
+                    text = _same_host_text(tab, urlsplit(target).hostname)
                     if any(x in text for x in ('二维码已失效', '二维码已过期', '微信扫一扫', '扫码登录', '请重新登录')):
                         continue
                     if not any(x in text for x in markers):
@@ -349,61 +361,15 @@ def login_account(account_id: str, platform: str):
             pw.stop()
 
 
-_PROFILE_LOCK_FILES = ("SingletonLock", "SingletonCookie", "SingletonSocket")
-
-
-def _clear_profile_locks(profile: str) -> None:
-    """清掉 Chromium 单实例锁文件；失败只记日志，不影响后续启动。"""
-    for lock_name in _PROFILE_LOCK_FILES:
-        target = Path(profile) / lock_name
+def _same_host_text(tab, host):
+    parts = []
+    for frame in tab.frames:
         try:
-            if target.is_symlink() or target.exists():
-                target.unlink()
-                print(f"🧹 已清理锁文件: {lock_name}")
-        except Exception as e:
-            print(f"⚠️ 清理锁文件 {lock_name} 失败: {e}")
-
-
-def _profile_lock_state(profile: str) -> tuple[str, str]:
-    """判断 profile 目录是否被占用。
-
-    返回 (state, message)：
-    - none   ：没有锁文件，可直接启动
-    - stale  ：有锁文件但归属进程已退出（或来自别的主机），可安全清理
-    - active ：归属进程仍在运行，不能动，避免打断正在进行的发布任务
-    """
-    lock = Path(profile) / "SingletonLock"
-    socket_lock = Path(profile) / "SingletonSocket"
-    if not (lock.is_symlink() or lock.exists()):
-        if socket_lock.exists():
-            return "stale", f"只剩残余 {socket_lock.name}，没有活跃锁"
-        return "none", "没有锁文件"
-
-    raw = ""
-    try:
-        raw = os.readlink(lock)
-    except OSError:
-        try:
-            raw = lock.read_text(encoding="utf-8", errors="ignore").strip()
+            if urlsplit(frame.url).hostname == host:
+                parts.append(frame.evaluate("() => document.body?.innerText || ''"))
         except Exception:
-            raw = ""
-
-    host, _, tail = raw.rpartition("-")
-    if host and host != socket.gethostname():
-        return "stale", f"锁来自另一台主机（{host}），本机可安全清理"
-    if not tail.isdigit():
-        return "stale", f"锁内容无法解析（{raw or '空'}），按失效锁处理"
-
-    pid = int(tail)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return "stale", f"锁归属进程 {pid} 已退出，锁已失效"
-    except PermissionError:
-        return "active", f"锁归属进程 {pid} 存活（无权限探测，按占用处理）"
-    except OSError:
-        return "stale", f"锁归属进程 {pid} 状态未知，按失效锁处理"
-    return "active", f"锁归属进程 {pid} 仍在运行"
+            continue
+    return '\n'.join(parts)
 
 
 def open_dashboard(account_id: str, platform: str):
@@ -411,25 +377,14 @@ def open_dashboard(account_id: str, platform: str):
     from publish import douyin, sph
 
     module = douyin if platform == "douyin" else sph
-    target_url = douyin.MANAGE_URL if platform == "douyin" else sph.PLATFORM_URL
     profile = _profile_dir(account_id, platform)
     print(f"📂 使用独立 profile: {profile}")
 
-    # 同一个账号+平台共用一个浏览器目录，重复点击「查看后台」时不能盲目再拉起：
-    # 两个 Chromium 争抢同一 profile 会互相踢掉登录态、打断正在执行的发布任务。
-    lock_state, lock_detail = _profile_lock_state(profile)
-    if lock_state == "active":
-        print(f"⚠️ 该账号的浏览器目录正在使用中：{lock_detail}")
-        print("   可能后台窗口还开着，或正在执行发布任务。为避免争抢同一 profile，")
-        print("   本次不重复拉起，请直接使用已打开的浏览器窗口。")
+    try:
+        pw, context, page = module.launch_context(headless=False, profile_dir=profile)
+    except ProfileBusyError as exc:
+        print(str(exc))
         return
-    if lock_state == "stale":
-        print(f"🧹 发现失效锁：{lock_detail}，清理后重新打开")
-        _clear_profile_locks(profile)
-
-    print(f"🌐 正在打开后台页面: {target_url}")
-
-    pw, context, page = module.launch_context(headless=False, profile_dir=profile)
     closed = False
 
     def _on_close(*_args):
@@ -477,7 +432,6 @@ def open_dashboard(account_id: str, platform: str):
             pw.stop()
         except Exception:
             pass
-        _clear_profile_locks(profile)
         print("👋 后台浏览器已关闭，进程退出")
 
 

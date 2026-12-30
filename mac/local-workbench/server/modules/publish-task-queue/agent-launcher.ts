@@ -2,21 +2,36 @@ import { spawn, execFile } from 'node:child_process';
 
 export function probeLogin(id: string, platform: string, expected: string) {
   const python = resolveAgentPython().path;
-  if (!python) throw new Error('未找到代理环境');
-  return new Promise<{status: 'logged_in' | 'pending_qr' | 'unknown' | 'busy'; remark: string}>((ok, fail) => {
+  return new Promise<{status: 'logged_in' | 'pending_qr' | 'unknown' | 'busy' | 'error'; remark: string}>((ok) => {
+    const report = (remark: string) => ok({status: 'error', remark});
+    if (!python) return report('未找到代理环境');
     const child = execFile(python, ['-B', 'refresh_login.py', id, platform], {
-      cwd: agentRoot(), timeout: 60000, windowsHide: true,
+      cwd: agentRoot(), timeout: 90000, windowsHide: true,
       env: { ...process.env, ...browsersEnv(), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
-    }, (err, stdout) => {
-      if (err) return fail(new Error('代理检测失败'));
+    }, (err, stdout, stderr) => {
+      if (err) {
+        const kind = stderr.trim().split('\n').pop()?.match(/^([A-Za-z]{1,40}Error):/)?.[1];
+        return report(err.killed ? '后台检测超时' : `代理检测失败：${kind || '请检查代理环境'}`);
+      }
       try {
         const result = JSON.parse(stdout);
-        if (!['logged_in','pending_qr','unknown','busy'].includes(result.status) || typeof result.remark !== 'string') throw new Error();
+        if (!['logged_in','pending_qr','unknown','busy','error'].includes(result.status) || typeof result.remark !== 'string') throw new Error();
         ok(result);
-      } catch { fail(new Error('检测结果无效')); }
+      } catch { report('检测结果无效'); }
     });
-    child.stdin?.on('error', fail);
+    child.stdin?.on('error', () => report('检测进程通信中断'));
     child.stdin?.end(JSON.stringify(expected));
+  });
+}
+
+export async function clearAccountProfiles(id: string, platform: string): Promise<boolean> {
+  const python = resolveAgentPython().path;
+  if (!python || process.platform !== 'darwin') return false;
+  return new Promise(resolve => {
+    execFile(python, ['-B', '-m', 'agent.browser_profile', '--clear-confirmed', id, platform],
+      {cwd: agentRoot(), timeout: 30000}, (error, stdout) => {
+        resolve(!error && stdout.trim() === 'cleared');
+      });
   });
 }
 import * as fs from 'node:fs';
@@ -111,7 +126,9 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
   const loginLog = join(root, 'logs', 'login-session.log');
   logLoginFailure(`启动登录：account=${accountId} platform=${platform} python=${pythonInfo.path}（${pythonInfo.source}）`);
 
+  let loginFd: number | undefined;
   try {
+    loginFd = fs.openSync(loginLog, 'a');
     const child = spawn(
       pythonInfo.path,
       ['-u', 'local_agent.py', '--login-account', accountId, '--login-platform', platform],
@@ -119,7 +136,7 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
         cwd: root,
         detached: true,
         // 输出写到日志文件，否则失败时完全看不到原因
-        stdio: ['ignore', fs.openSync(loginLog, 'a'), fs.openSync(loginLog, 'a')],
+        stdio: ['ignore', loginFd, loginFd],
         windowsHide: true,
         env: {
           ...process.env,
@@ -132,12 +149,16 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
         },
       },
     );
+    child.once('error', error => logLoginFailure(`浏览器子进程异常：${error.name}`));
+    child.once('exit', (code, signal) => logLoginFailure(`浏览器子进程退出 pid=${child.pid} code=${code} signal=${signal}`));
     child.unref();
     return { running: true, pid: child.pid };
   } catch (error) {
     const message = `拉起登录进程失败：${error instanceof Error ? error.message : String(error)}`;
     logLoginFailure(message);
     return { running: false, error: message };
+  } finally {
+    if (loginFd !== undefined) fs.closeSync(loginFd);
   }
 }
 
@@ -208,6 +229,8 @@ export function openAccountDashboard(accountId: string, platform: string): Agent
         },
       },
     );
+    child.once('error', error => logLoginFailure(`浏览器子进程异常：${error.name}`));
+    child.once('exit', (code, signal) => logLoginFailure(`浏览器子进程退出 pid=${child.pid} code=${code} signal=${signal}`));
     child.unref();
     return { running: true, pid: child.pid };
   } catch (error) {

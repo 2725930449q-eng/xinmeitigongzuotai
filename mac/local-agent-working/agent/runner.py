@@ -137,7 +137,8 @@ def execute_task(task: dict) -> dict:
     account_id = task.get("account_id") or None
     profile_dir = task.get("profile_dir") or None
     drill = bool(task.get("drill"))
-    is_guest = bool(profile_dir and "_temp" in str(profile_dir))
+    is_guest = bool(profile_dir and Path(profile_dir).parent.parent == Path(__file__).resolve().parents[1] / 'browser_profiles' / '_temp')
+    keep_profile = False
 
     guest_labels = {}
     last_poll = {"at": 0.0}
@@ -237,8 +238,11 @@ def execute_task(task: dict) -> dict:
         err = f"{type(e).__name__}: {e}"
         traceback.print_exc()
         from agent.nickname import IdentityError
-        waiting = not isinstance(e, IdentityError) and _is_login_error(err)
-        transient = not isinstance(e, IdentityError) and _is_transient_error(err)
+        from agent.browser_profile import ProfileBusyError
+        keep_profile = isinstance(e, ProfileBusyError)
+        blocking = isinstance(e, IdentityError) or keep_profile
+        waiting = not blocking and _is_login_error(err)
+        transient = not blocking and _is_transient_error(err)
         attempts = int(task.get("retry_count") or 0)
 
         # 临时性故障（浏览器被关、网络抖动、超时）自动重排队一次，
@@ -259,7 +263,7 @@ def execute_task(task: dict) -> dict:
     finally:
         stop_heartbeat.set()
         # 临时发布：删掉一次性浏览器目录，登录态不保留
-        if is_guest:
+        if is_guest and not keep_profile:
             _cleanup_temp_profile(profile_dir)
         # 任务结束就解绑，避免后续日志串到这条任务上
         CURRENT["cloud_id"] = None

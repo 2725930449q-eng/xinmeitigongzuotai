@@ -9,12 +9,8 @@ import {
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { realProjectRoot, probeLogin } from './agent-launcher';
+import { clearAccountProfiles, probeLogin } from './agent-launcher';
 import { and, asc, count, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
-import { rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { sep, resolve } from 'node:path';
 import type {
   AccountLoginStatus as AccountLoginStatusType,
   AccountLoginStatusListResponse,
@@ -773,7 +769,11 @@ export class PublishTaskQueueService {
         .where(and(eq(s.accountId, accountId), eq(s.platform, platform))).limit(1);
       if (!row || row.remark?.startsWith('已手动清除')) return {status: 'busy'};
       const result = await probeLogin(accountId, platform, row.name);
-      if (result.status === 'busy') return {status: 'busy'};
+      // 进程异常和目录占用不是平台注销；不得用它们覆盖有效记录。
+      if (result.status === 'busy' || result.status === 'error') return result;
+      if (result.status === 'unknown' && /^昵称识别失败：(后台检测超时|后台页面读取异常|创作者首页加载异常)$/.test(result.remark)) {
+        return {status: 'error', remark: result.remark};
+      }
       const changed = await this.db.update(s).set({status: result.status, detectedAt: new Date(),
         remark: result.status === 'logged_in' ? null : result.remark})
         .where(and(eq(s.id, row.id), sql`cast(${s.detectedAt} as text) is not distinct from ${row.version}`,
@@ -866,53 +866,22 @@ export class PublishTaskQueueService {
       throw new BadRequestException('平台参数不合法');
     }
 
-    const base = realProjectRoot();
-    const profilesRoot = resolve(base, '..', 'local-agent-working', 'browser_profiles');
-    const root = resolve(profilesRoot, accountId, platform);
-    // 断言删除目标一定在 browser_profiles 之内（防御 symlink / .. 拼接）
-    if (!root.startsWith(profilesRoot + sep)) {
-      throw new BadRequestException('登录目录不合法');
-    }
-
-    // Chrome 退出时会把内存中的 cookie 写回配置目录，必须先杀掉占用该目录的进程再删除。
-    // 注意：路径作为 argv 参数传入，不拼进 PowerShell 字符串，避免单引号注入。
+    const key = `${accountId}:${platform}`;
+    if (this.refreshing.has(key)) return { cleared: false };
+    this.refreshing.add(key);
     try {
-      if (process.platform === 'win32') {
-        const script =
-          'Get-CimInstance Win32_Process | Where-Object { $args[0] -and $_.CommandLine -like ("*" + $args[0] + "*") } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
-        spawnSync('powershell.exe', ['-NoProfile', '-Command', script, root], {
-          windowsHide: true,
-          timeout: 15000,
-        });
-      } else {
-        spawnSync('pkill', ['-f', root], { timeout: 15000 });
-      }
-    } catch {
-      // 杀进程失败不阻断后续删除尝试
+      const s = accountLoginStatus;
+      const [row] = await this.db.select({id: s.id, version: sql<string>`cast(${s.detectedAt} as text)`})
+        .from(s).where(and(eq(s.accountId, accountId), eq(s.platform, platform))).limit(1);
+      if (!row || !(await clearAccountProfiles(accountId, platform))) return { cleared: false };
+      const changed = await this.db.update(s)
+        .set({ status: 'unknown', remark: '已手动清除，请重新扫码', detectedAt: new Date() })
+        .where(and(eq(s.id, row.id), sql`cast(${s.detectedAt} as text) is not distinct from ${row.version}`))
+        .returning({id: s.id});
+      return { cleared: changed.length === 1 };
+    } finally {
+      this.refreshing.delete(key);
     }
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 1200));
-
-    let cleared = false;
-    for (let attempt = 0; attempt < 3 && !cleared; attempt += 1) {
-      try {
-        await rm(root, { recursive: true, force: true });
-        cleared = true;
-      } catch {
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 800));
-      }
-    }
-
-    await this.db
-      .update(accountLoginStatus)
-      .set({ status: 'unknown', remark: '已手动清除，请重新扫码', detectedAt: new Date() })
-      .where(
-        and(
-          eq(accountLoginStatus.accountId, accountId),
-          eq(accountLoginStatus.platform, platform),
-        ),
-      );
-
-    return { cleared: cleared && !existsSync(root) };
   }
 
   // ========== 登录态接口 ==========

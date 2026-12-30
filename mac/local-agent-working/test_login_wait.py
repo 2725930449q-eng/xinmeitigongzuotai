@@ -12,7 +12,8 @@ class LoginWaitTests(unittest.TestCase):
         page.frames = [page]
         page.is_closed.return_value = False
         ctx.pages = [page]
-        page.locator.return_value.inner_text.return_value = '内容管理'
+        page.evaluate.return_value = '内容管理'
+        page.locator.side_effect = AssertionError('多 body 场景不能使用严格定位')
         def tick(ms):
             self.assertEqual(ms, 500)
             if page.wait_for_timeout.call_count > waits:

@@ -53,7 +53,7 @@ const LoginStatusPage = () => {
         const s = row[key];
         return (s.detectedAt || s.status !== 'unknown' || s.remark) && !s.remark?.startsWith('已手动清除');
       }).map(({key}) => ({id: row.accountId, key})));
-      let skipped = 0, failed = 0;
+      let skipped = 0, failed = 0, detail = '';
       for (const [index, job] of jobs.entries()) {
         setChecking(`${job.id}:${job.key}`);
         setProgress(`${index + 1}/${jobs.length}`);
@@ -61,13 +61,17 @@ const LoginStatusPage = () => {
           const status = await api.refreshLogin(job.id, job.key);
           if (status === 'busy') skipped++;
           else if (!['logged_in', 'pending_qr', 'unknown'].includes(status)) failed++;
-        } catch { failed++; }
+        } catch (error) {
+          failed++;
+          const row = current.find(item => item.accountId === job.id);
+          detail ||= `${row?.accountName || '当前账号'} · ${job.key === 'douyin' ? '抖音' : '视频号'}：${error instanceof Error ? error.message : '检测请求失败'}`;
+        }
       }
-      return { total: jobs.length, skipped, failed };
+      return { total: jobs.length, skipped, failed, detail };
     },
-    onSuccess: ({total, skipped, failed}) => {
+    onSuccess: ({total, skipped, failed, detail}) => {
       if (!total) toast.info('暂无可检测的登录记录');
-      else if (skipped || failed) toast.warning(`未更新：占用或状态已变 ${skipped} 项，检测请求失败 ${failed} 项。请稍后刷新`);
+      else if (skipped || failed) toast.warning(`未更新：占用或状态已变 ${skipped} 项，检测异常 ${failed} 项。${detail || '请关闭对应后台窗口后再刷新'}`);
       else toast.success(`已完成 ${total} 项检测，请查看各账号状态`);
     },
     onError: () => toast.error('读取登录记录失败，请重试'),
@@ -133,7 +137,11 @@ const LoginStatusPage = () => {
   const clearMutation = useMutation({
     mutationFn: (body: { accountId: string; platform: string }) =>
       api.clearLoginSession(body),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (!result?.cleared) {
+        toast.error('登录目录占用或清除未完成，请关闭对应后台窗口后重试');
+        return;
+      }
       toast.success('已清除该平台的登录状态，可重新扫码');
       void queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] });
     },
@@ -267,7 +275,7 @@ const LoginStatusPage = () => {
                               {session.remark && !pending && !inspecting && !loggedIn && (
                                 <span
                                   className={`w-full text-[11px] leading-snug ${
-                                    mismatch
+                                    mismatch || /识别失败|档案|启动失败/.test(session.remark)
                                       ? 'text-rose-400'
                                       : 'text-muted-foreground'
                                   }`}
@@ -278,9 +286,9 @@ const LoginStatusPage = () => {
                               {!loggedIn && !pending && (
                                 <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
                               )}
-                              {loggedIn && !inspecting && (
+                              {!inspecting && !pending && (loggedIn || mismatch || session.remark?.includes('昵称识别失败')) && (
                                 <>
-                                  <Button
+                                  {loggedIn && <Button
                                     variant="outline"
                                     size="sm"
                                     className="h-7 px-2 text-xs"
@@ -298,14 +306,14 @@ const LoginStatusPage = () => {
                                       <ExternalLink className="mr-1 h-3 w-3" />
                                     )}
                                     查看后台
-                                  </Button>
+                                  </Button>}
                                   <Button
                                     variant="ghost"
                                     size="sm"
                                     className="h-7 px-2 text-xs text-muted-foreground"
                                     disabled={clearMutation.isPending}
                                     onClick={async () => {
-                                      if (!(await showConfirm(`确定清除「${row.accountName}」的${p.label}登录状态吗？清除后需要重新扫码。`))) {
+                                      if (!(await showConfirm(`将「${row.accountName}」的${p.label}本机登录目录移入废纸篓，之后需重新扫码。只想核验状态请取消并点「刷新」。确认清除吗？`))) {
                                         return;
                                       }
                                       clearMutation.mutate({
@@ -314,7 +322,7 @@ const LoginStatusPage = () => {
                                       });
                                     }}
                                   >
-                                    重登
+                                    清除后重登
                                   </Button>
                                 </>
                               )}

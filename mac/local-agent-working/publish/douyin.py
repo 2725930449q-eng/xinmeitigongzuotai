@@ -11,6 +11,7 @@ import sys
 BROWSER_DATA_DIR = Path(__file__).parent.parent / "browser_data"
 UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 MANAGE_URL = "https://creator.douyin.com/creator-micro/content/manage"
+HOME_URL = "https://creator.douyin.com/creator-micro/home"
 
 
 def _launch_once(pw, data_dir, headless: bool, channel: str | None):
@@ -32,35 +33,9 @@ def _launch_once(pw, data_dir, headless: bool, channel: str | None):
     return pw.chromium.launch_persistent_context(**kwargs)
 
 
-def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
-    """启动持久化 context。
-
-    优先用系统已装的 Chrome（channel=chrome）；便携版目标机器可能没装 Chrome，
-    这时自动回退到包内自带的 Chromium（PLAYWRIGHT_BROWSERS_PATH 指向便携版 browsers 目录）。
-    返回 (playwright, context, page)
-    """
-    data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
-    data_dir.mkdir(parents=True, exist_ok=True)
-    pw = sync_playwright().start()
-    try:
-        context = _launch_once(pw, data_dir, headless, "chrome")
-    except Exception as chrome_error:  # noqa: BLE001
-        print(f"⚠️  系统 Chrome 启动失败，改用内置 Chromium：{chrome_error}")
-        try:
-            context = _launch_once(pw, data_dir, headless, None)
-        except Exception as chromium_error:  # noqa: BLE001
-            try:
-                pw.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            raise RuntimeError(
-                f"浏览器启动失败：系统 Chrome（{chrome_error}）；"
-                f"内置 Chromium（{chromium_error}）。"
-                "请确认已安装 Chrome，或使用带内置浏览器的便携版。"
-            )
-
-    page = context.pages[0] if context.pages else context.new_page()
-    return pw, context, page
+def launch_context(headless: bool = False, profile_dir: str = None, *, existing_only=False) -> tuple:
+    from agent.browser_profile import launch
+    return launch(sync_playwright, _launch_once, profile_dir or BROWSER_DATA_DIR, headless, existing_only)
 
 
 def check_login(page: Page) -> bool:
@@ -139,7 +114,7 @@ def read_identity(page: Page) -> dict:
         try:
             url = urlsplit(response.url)
             path = url.path.rstrip('/')
-            if url.hostname != 'creator.douyin.com' or not (path == media_path or path.endswith('/creator/pc/user/info')):
+            if url.scheme != 'https' or url.hostname != 'creator.douyin.com' or path not in (media_path, '/creator/pc/user/info'):
                 return
             source = '用户信息响应无法解析'
             payload = response.json()
@@ -165,20 +140,38 @@ def read_identity(page: Page) -> dict:
 
     page.on("response", on_response)
     try:
-        page.goto(MANAGE_URL, wait_until="domcontentloaded")
-        for _ in range(10):
-            page.wait_for_timeout(800)
+        selector = (':is(header,[role=banner],[class^="header-" i],[class*=" header-" i],[class*="creator-header" i]) '
+                    ':is([class*="user-info" i],[class*="userInfo" i],[class*="account-info" i],[class*="account-trigger" i]) '
+                    ':is([class*="nickname" i],[class*="user-name" i],[class*="userName" i],[class^="name-" i],.name):visible')
+        allowed = '''el => {
+          if (el.closest('[role=menu],[role=listbox],[role=dialog],[role=menuitem],li,article,[class*=comment i]')) return false;
+          const button = el.closest('button,[role=button]');
+          return !button || button.matches('[class*="account-trigger" i]');
+        }'''
+        for _attempt in range(2):
+            try:
+                page.goto(HOME_URL, wait_until='domcontentloaded', timeout=15000)
+            except Exception:
+                source = '创作者首页加载异常'
+                if _attempt == 0:
+                    # 前一轮已出现的身份仍参与冲突检测，不能因重试丢弃。
+                    continue
+                return {'nickname': '', 'reason': source}
+            for _ in range(6):
+                page.wait_for_timeout(700)
+                if urlsplit(page.url).hostname != 'creator.douyin.com' or '/login' in urlsplit(page.url).path:
+                    return {'nickname': '', 'reason': '未进入创作者中心'}
+                try:
+                    for node in page.locator(selector).all():
+                        if node.evaluate(allowed):
+                            accept(node.inner_text(timeout=500))
+                except Exception:
+                    # 页面切换时节点可能失效；后续轮次继续核对。
+                    continue
+                if len(names) > 1:
+                    break
             if names:
                 break
-        if urlsplit(page.url).hostname != 'creator.douyin.com':
-            return {'nickname': '', 'reason': '未进入创作者中心'}
-        # 仅限顶部当前用户区，不在作品、评论或账号切换列表中找昵称。
-        selector = (':is(header, [role="banner"], [class^="creator-header" i]) '
-                    ':is([class*="user-info" i], [class*="userInfo" i], [class*="account-info" i]) '
-                    ':is([class*="nickname" i], [class*="user-name" i], [class*="userName" i]):visible')
-        for node in page.locator(selector).all():
-            if node.evaluate("el => !el.closest('button, [role=menu], [role=listbox], [role=dialog], [role=menuitem], li')"):
-                accept(node.inner_text(timeout=500))
     finally:
         page.remove_listener('response', on_response)
 

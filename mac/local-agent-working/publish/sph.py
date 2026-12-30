@@ -5,39 +5,12 @@
 """
 from playwright.sync_api import sync_playwright, BrowserContext, Page
 from pathlib import Path
-import subprocess
-import os
 import time
 
 BROWSER_DATA_DIR = Path(__file__).parent.parent / "browser_data_sph"
 PLATFORM_URL = "https://channels.weixin.qq.com/platform"
 CREATE_URL = "https://channels.weixin.qq.com/platform/post/create"
 LIST_URL = "https://channels.weixin.qq.com/platform/post/list"
-
-
-def _kill_profile_chrome(profile_dir: str) -> None:
-    """启动前清掉占用该 profile 的残留 Chrome，否则会报"会话已在另一个会话中打开"。"""
-    if not profile_dir:
-        return
-    try:
-        subprocess.run(
-            [
-                "powershell.exe", "-NoProfile", "-Command",
-                "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
-                + profile_dir.replace("\\", "\\\\").replace("'", "''")
-                + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-            ],
-            capture_output=True, timeout=20,
-        )
-        time.sleep(1.5)
-    except Exception:
-        pass
-    # Chrome 崩退会留下单例锁，不清掉会一直报"会话已在另一个会话中打开"
-    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-        try:
-            (Path(profile_dir) / name).unlink()
-        except Exception:
-            pass
 
 
 def _launch_once(pw, data_dir, headless: bool, channel: str | None):
@@ -59,35 +32,9 @@ def _launch_once(pw, data_dir, headless: bool, channel: str | None):
     return pw.chromium.launch_persistent_context(**kwargs)
 
 
-def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
-    """启动持久化 context。
-
-    优先用系统已装的 Chrome（channel=chrome）；便携版目标机器可能没装 Chrome，
-    这时自动回退到包内自带的 Chromium（PLAYWRIGHT_BROWSERS_PATH 指向便携版 browsers 目录）。
-    返回 (playwright, context, page)
-    """
-    data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
-    data_dir.mkdir(parents=True, exist_ok=True)
-    pw = sync_playwright().start()
-    try:
-        context = _launch_once(pw, data_dir, headless, "chrome")
-    except Exception as chrome_error:  # noqa: BLE001
-        print(f"⚠️  系统 Chrome 启动失败，改用内置 Chromium：{chrome_error}")
-        try:
-            context = _launch_once(pw, data_dir, headless, None)
-        except Exception as chromium_error:  # noqa: BLE001
-            try:
-                pw.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            raise RuntimeError(
-                f"浏览器启动失败：系统 Chrome（{chrome_error}）；"
-                f"内置 Chromium（{chromium_error}）。"
-                "请确认已安装 Chrome，或使用带内置浏览器的便携版。"
-            )
-
-    page = context.pages[0] if context.pages else context.new_page()
-    return pw, context, page
+def launch_context(headless: bool = False, profile_dir: str = None, *, existing_only=False) -> tuple:
+    from agent.browser_profile import launch
+    return launch(sync_playwright, _launch_once, profile_dir or BROWSER_DATA_DIR, headless, existing_only)
 
 
 def _scroll_click(page: Page, locator, timeout: int = 8000) -> bool:
@@ -118,7 +65,7 @@ def _all_text(page: Page) -> str:
     parts = []
     for frame in page.frames:
         try:
-            parts.append(frame.inner_text("body"))
+            parts.append(frame.evaluate("() => document.body?.innerText || ''"))
         except Exception:
             continue
     return "\n".join(parts)
@@ -214,8 +161,7 @@ def read_identity(page: Page) -> dict:
                   return result;
                 }'''))
             except Exception:
-                names.clear()
-                break
+                continue
         if len(names) == 1 and names == previous:
             return {'nickname': next(iter(names))}
         previous = names
