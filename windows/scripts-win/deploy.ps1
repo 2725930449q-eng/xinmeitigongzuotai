@@ -6,7 +6,7 @@
 param(
   [string]$PgPassword = $env:LIANGCE_PG_PASSWORD,
   [string]$DeepSeekKey = $env:DEEPSEEK_API_KEY,
-  [string]$DeepSeekModel = "deepseek-chat",
+  [string]$DeepSeekModel = "deepseek-flash",
   [switch]$SkipInstall,
   [switch]$NoStart
 )

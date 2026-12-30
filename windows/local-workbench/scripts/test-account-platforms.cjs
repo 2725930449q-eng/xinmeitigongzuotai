@@ -11,8 +11,10 @@ const {AccountsService}=require('../dist/server/modules/accounts/accounts.servic
 const {AccountsController}=require('../dist/server/modules/accounts/accounts.controller');
 const {AccountFileParserService}=require('../dist/server/modules/accounts/file-parser.service');
 const {DashboardService}=require('../dist/server/modules/dashboard/dashboard.service');
+const dashboardSource=fs.readFileSync(require('node:path').join(__dirname,'../server/modules/dashboard/dashboard.service.ts'),'utf8');
 const {encodeAccountPlatforms,decodeAccountPlatforms}=require('../dist/shared/account-platforms');
-const url=process.env.DATABASE_URL||require('dotenv').parse(fs.readFileSync('.env.local')).DATABASE_URL;
+const root=require('node:path').join(__dirname,'..');
+const url=process.env.DATABASE_URL||require('dotenv').parse(fs.readFileSync(require('node:path').join(root,'.env.local'),'utf8')).DATABASE_URL;
 assert(['localhost','127.0.0.1','[::1]'].includes(new URL(url).hostname));
 const pg=postgres(url,{max:1,prepare:false,onnotice:()=>{}});
 let app;const rollback=new Error('fixture rollback');
@@ -41,6 +43,13 @@ try{
   assert.equal((await req('GET','?platform=xiaohongshu')).total,1);
   assert.equal((await req('GET','?platform=bilibili')).total,0);
   const stats=await new DashboardService(tx).getStats();assert.equal(stats.platformDistribution.find(p=>p.platform==='shipinhao').count,2);assert.equal(stats.platformDistribution.length,3);
+  assert.match(dashboardSource,/and\(\s*eq\(publishItems\.status, 'published'\),\s*sql`\(\$\{publishItems\.publishData\}->>'views'\)::numeric > 100000`/);
+  const draftHit=await tx.execute(sql`INSERT INTO publish_items (account_id,platforms,status,publish_data) VALUES (${multi.id},ARRAY['douyin'],'draft','{"views":200000}'::jsonb) RETURNING id`);
+  const approvedHit=await tx.execute(sql`INSERT INTO publish_items (account_id,platforms,status,publish_data) VALUES (${multi.id},ARRAY['douyin'],'pending_approval','{"views":200000}'::jsonb) RETURNING id`);
+  const pubHit=await tx.execute(sql`INSERT INTO publish_items (account_id,platforms,status,published_time,publish_data) VALUES (${multi.id},ARRAY['douyin'],'published',now(),'{"views":200000}'::jsonb) RETURNING id`);
+  const dashboardHits=await tx.execute(sql`SELECT count(*)::int AS n FROM publish_items WHERE status='published' AND (publish_data->>'views')::numeric > 100000`);
+  assert.equal(Number(dashboardHits[0].n),1);
+  await tx.execute(sql`DELETE FROM publish_items WHERE id IN (${draftHit[0].id},${approvedHit[0].id},${pubHit[0].id})`);
   await req('PATCH','/'+multi.id,{platforms:['douyin','xiaohongshu']});
   assert.equal((await req('GET','?platform=shipinhao')).total,1);
   await req('PATCH','/'+multi.id,{accountName:'renamed-fixture'});assert.deepEqual((await req('GET','/'+multi.id)).platforms,['douyin','xiaohongshu']);

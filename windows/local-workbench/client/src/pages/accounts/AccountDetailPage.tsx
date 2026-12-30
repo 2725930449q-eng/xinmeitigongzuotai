@@ -1,6 +1,7 @@
-import React, { useRef, useState, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useRef, useState, useCallback, useEffect } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { AudioMaterial } from '@client/src/components/AudioMaterial';
 import { toast } from 'sonner';
 import { extractErrorMessage } from '@client/src/utils/error-message';
 import {
@@ -10,19 +11,18 @@ import {
   Trash2,
   FileText,
   Sparkles,
-  CheckCircle2,
   Clock,
   Circle,
-  UploadCloud,
   Users,
   Target,
   Lightbulb,
   ShieldAlert,
   ListTodo,
   User,
-  Hash,
   TrendingUp,
   Megaphone,
+  Sliders,
+  Save,
 } from 'lucide-react';
 import {
   Card,
@@ -71,18 +71,25 @@ import {
   uploadDocument,
   deleteDocument,
   generateKbSummary,
-  syncKbToFeishu,
 } from '@client/src/api/accounts';
 import {
   MONETIZATION_TYPES,
   MONETIZATION_TYPE_LABELS,
+  TOPIC_DISLIKE_REASONS,
 } from '@shared/api.interface';
+import { listDislikes, updateDislike, listAdoptions } from '@client/src/api/topics';
+import { listPersonas, type PersonaSummary } from '@client/src/api/personas';
+import { listPendingDiffs, resolvePendingDiff } from '@client/src/api/profile';
 import type {
   Account,
   AccountCreateRequest,
   AccountDocument,
   AccountKbSummary,
+  AccountOperationStrategy,
+  AccountPublishRule,
+  Platform,
   MonetizationType,
+  ProfilePendingDiff,
 } from '@shared/api.interface';
 
 import { AccountPlatformSelect } from '@client/src/components/AccountPlatformSelect';
@@ -109,6 +116,13 @@ const emptyForm: AccountEditForm = {
   historicalHits: '',
   competitorAccounts: '',
   aiTopicSuggestions: '',
+  differentiation: '',
+  conversionGuide: '',
+  appearanceBoundary: '',
+  competitionTrend: '',
+  platformStrategy: '',
+  personaIds: [],
+  primaryPersonaId: null,
 };
 
 function formatFileSize(bytes: number): string {
@@ -180,12 +194,39 @@ function getParseStatusVariant(
 const AccountDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [editForm, setEditForm] = useState<AccountEditForm>(emptyForm);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [strategyForm, setStrategyForm] = useState<AccountOperationStrategy>({
+    publishFrequency: '',
+    publishTimeSlots: '',
+    pillarMix: '',
+    formatMix: '',
+    validationFocus: '',
+    phaseFocus: '',
+    goalPeriod: '',
+    publishRhythmNote: '',
+  });
+  const [publishRuleForm, setPublishRuleForm] = useState<AccountPublishRule>({});
+  const [timeSlotsInput, setTimeSlotsInput] = useState('');
+  const [dislikeNoteDraft, setDislikeNoteDraft] = useState<Record<string, string>>({});
+
+  // Tab 顺序固定：1 账号档案 2 运营策略 3 资料文件 4 账号知识库（独立立项方案已取消，旧 ?tab=plan 回退账号档案）
+  const allowedTabs = ['profile', 'strategy', 'documents', 'knowledge'] as const;
+  const tabParam = searchParams.get('tab') || 'profile';
+  const activeTab = (allowedTabs as readonly string[]).includes(tabParam) ? tabParam : 'profile';
+
+  const handleTabChange = (nextTab: string) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('tab', nextTab);
+      return next;
+    }, { replace: true });
+  };
 
   const accountId = id || '';
 
@@ -193,6 +234,80 @@ const AccountDetailPage: React.FC = () => {
     queryKey: ['account-detail', accountId],
     queryFn: () => getById(accountId),
     enabled: !!accountId,
+  });
+
+  useEffect(() => {
+    if (!account) return;
+    // 不再用 updateFrequency / contentTypeFocus 兜底回填，避免把旧展示值当成用户确认的新规则
+    setStrategyForm({
+      publishFrequency: account.operationStrategy?.publishFrequency || '',
+      publishTimeSlots: account.operationStrategy?.publishTimeSlots || '',
+      pillarMix: account.operationStrategy?.pillarMix || '',
+      formatMix: account.operationStrategy?.formatMix || '',
+      validationFocus: account.operationStrategy?.validationFocus || '',
+      phaseFocus: account.operationStrategy?.phaseFocus || '',
+      goalPeriod: account.operationStrategy?.goalPeriod || '',
+      publishRhythmNote: account.operationStrategy?.publishRhythmNote || '',
+    });
+    const rule = account.publishRule ?? {};
+    setPublishRuleForm(rule);
+    setTimeSlotsInput((rule.timeSlots ?? []).join(', '));
+  }, [account]);
+
+  const { data: dislikeData } = useQuery({
+    queryKey: ['topic-dislikes', accountId, 'all'],
+    queryFn: () => listDislikes(accountId, true),
+    enabled: !!accountId,
+  });
+  const { data: adoptionData } = useQuery({
+    queryKey: ['topic-adoptions', accountId],
+    queryFn: () => listAdoptions(accountId),
+    enabled: !!accountId,
+  });
+
+  // 人物志列表：名称回显用全量，关联选择仅限同客户或未归属客户的人物
+  const { data: allPersonasData } = useQuery({
+    queryKey: ['personas', 'account-edit'],
+    queryFn: () => listPersonas(),
+    enabled: !!account,
+  });
+  const allPersonas: PersonaSummary[] = allPersonasData?.items ?? [];
+  const personaNameMap = new Map(allPersonas.map((p) => [p.id, p.name]));
+  const sameClientPersonas = allPersonas.filter(
+    (p) =>
+      (p.clientId === account?.clientId || !p.clientId) &&
+      ((account?.personaIds ?? []).includes(p.id) || p.clientId === account?.clientId),
+  );
+
+  // 合并历史立项方案时产生的待确认差异
+  const { data: diffData } = useQuery({
+    queryKey: ['profile-diffs', 'account', accountId],
+    queryFn: () => listPendingDiffs({ accountId, status: 'pending' }),
+    enabled: !!accountId,
+  });
+  const pendingDiffs: ProfilePendingDiff[] = diffData?.items ?? [];
+  const resolveDiffMutation = useMutation({
+    mutationFn: (payload: { id: string; action: 'adopt' | 'keep' | 'ignore' }) =>
+      resolvePendingDiff(payload.id, payload.action),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['profile-diffs'] });
+      queryClient.invalidateQueries({ queryKey: ['account-detail', accountId] });
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+      toast.success('差异已处理');
+    },
+    onError: (err: unknown) => toast.error(extractErrorMessage(err, '处理失败')),
+  });
+
+  const updateDislikeMutation = useMutation({
+    mutationFn: (payload: { id: string; customNote?: string; active?: boolean }) =>
+      updateDislike(payload.id, { customNote: payload.customNote, active: payload.active }),
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ['topic-dislikes', accountId] });
+      queryClient.invalidateQueries({ queryKey: ['topics'] });
+      toast.success(res.record.active ? '不喜欢记录已更新' : '已撤销不喜欢并恢复为候选选题');
+    },
+    onError: (err: unknown) => toast.error(extractErrorMessage(err, '操作失败')),
   });
 
   const { data: docsData, isLoading: docsLoading } = useQuery({
@@ -217,6 +332,43 @@ const AccountDetailPage: React.FC = () => {
       toast.error(extractErrorMessage(err, '更新失败'));
     },
   });
+
+  const updateStrategyMutation = useMutation({
+    mutationFn: (payload: { strategy: AccountOperationStrategy; rule: AccountPublishRule }) =>
+      update(accountId, { operationStrategy: payload.strategy, publishRule: payload.rule }),
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['account-detail', accountId] });
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['accounts-all'] });
+      queryClient.invalidateQueries({ queryKey: ['publish-schedule'] });
+      toast.success('运营策略已保存');
+    },
+    onError: (err: unknown) => {
+      toast.error(extractErrorMessage(err, '保存运营策略失败'));
+    },
+  });
+
+  const handleSaveStrategy = (e: React.FormEvent) => {
+    e.preventDefault();
+    const slots = timeSlotsInput
+      .split(/[,，\s]+/)
+      .map((t) => t.trim())
+      .filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t));
+    const rule: AccountPublishRule = { ...publishRuleForm, timeSlots: slots };
+    // 仅保存内容创作策略三参数；旧 publishFrequency/publishTimeSlots 原样保留，不参与创作
+    const strategy: AccountOperationStrategy = {
+      publishFrequency: strategyForm.publishFrequency ?? '',
+      publishTimeSlots: strategyForm.publishTimeSlots ?? '',
+      pillarMix: (strategyForm.pillarMix ?? '').trim(),
+      formatMix: (strategyForm.formatMix ?? '').trim(),
+      validationFocus: (strategyForm.validationFocus ?? '').trim(),
+      phaseFocus: (strategyForm.phaseFocus ?? '').trim(),
+      goalPeriod: (strategyForm.goalPeriod ?? '').trim(),
+      publishRhythmNote: (strategyForm.publishRhythmNote ?? '').trim(),
+    };
+    updateStrategyMutation.mutate({ strategy, rule });
+  };
 
   const uploadMutation = useMutation({
     mutationFn: (file: File) => uploadDocument(accountId, file),
@@ -254,25 +406,9 @@ const AccountDetailPage: React.FC = () => {
     },
   });
 
-  const syncMutation = useMutation({
-    mutationFn: () => syncKbToFeishu(accountId),
-    retry: false,
-    onSuccess: (data) => {
-      if (data.success) {
-        toast.success(data.message || '同步成功');
-      } else {
-        toast.error(data.message || '同步失败');
-      }
-      queryClient.invalidateQueries({ queryKey: ['account-detail', accountId] });
-    },
-    onError: (err: unknown) => {
-      toast.error(extractErrorMessage(err, '同步失败'));
-    },
-  });
 
   const kbSummary: AccountKbSummary | null =
     kbMutation.data?.summary ?? account?.kbSummary ?? null;
-  const kbSynced = account?.kbSynced ?? false;
 
   const handleOpenEdit = useCallback(() => {
     if (!account) return;
@@ -295,6 +431,13 @@ const AccountDetailPage: React.FC = () => {
       historicalHits: account.historicalHits,
       competitorAccounts: account.competitorAccounts,
       aiTopicSuggestions: account.aiTopicSuggestions,
+      differentiation: account.differentiation ?? '',
+      conversionGuide: account.conversionGuide ?? '',
+      appearanceBoundary: account.appearanceBoundary ?? '',
+      competitionTrend: account.competitionTrend ?? '',
+      platformStrategy: account.platformStrategy ?? '',
+      personaIds: account.personaIds ?? [],
+      primaryPersonaId: account.primaryPersonaId ?? null,
       clientId: account.clientId,
     });
     setEditDialogOpen(true);
@@ -307,7 +450,20 @@ const AccountDetailPage: React.FC = () => {
       return;
     }
     if (!editForm.platforms?.length) { toast.error('请至少选择一个平台'); return; }
-    updateMutation.mutate(editForm);
+    const personaIds = editForm.personaIds ?? [];
+    if (personaIds.length > 0 && !account?.clientId) {
+      toast.error('账号尚未归属客户，请先设置所属客户后再关联人物志');
+      return;
+    }
+    const primary = editForm.primaryPersonaId && personaIds.includes(editForm.primaryPersonaId)
+      ? editForm.primaryPersonaId
+      : null;
+    updateMutation.mutate({
+      ...editForm,
+      personaIds,
+      // 已选人物但未指定主人物时传 undefined，由后端保留现有主人物或默认第一个
+      primaryPersonaId: personaIds.length === 0 ? null : (primary ?? undefined),
+    });
   };
 
   const updateField = <K extends keyof AccountEditForm>(
@@ -402,39 +558,15 @@ const AccountDetailPage: React.FC = () => {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          {kbSynced ? (
-            <Badge
-              variant="secondary"
-              className="bg-emerald-500/20 text-emerald-400 border-emerald-500/30"
-            >
-              <CheckCircle2 size={12} className="mr-1" />
-              已沉淀
-            </Badge>
-          ) : (
-            <Badge variant="outline" className="text-muted-foreground">
-              <Clock size={12} className="mr-1" />
-              未沉淀
-            </Badge>
-          )}
-          <Button
-            onClick={() => syncMutation.mutate()}
-            disabled={syncMutation.isPending || !kbSummary}
-            variant="outline"
-            className="border-emerald-600/50 text-emerald-400 hover:bg-emerald-600/10 hover:text-emerald-300"
-          >
-            <UploadCloud size={16} />
-            {syncMutation.isPending ? '同步中...' : '同步飞书'}
-          </Button>
-        </div>
       </div>
 
-      {/* Tab 导航 */}
-      <Tabs defaultValue="profile" className="w-full">
+      {/* Tab 导航（固定顺序：1 账号档案 / 2 运营策略 / 3 资料文件 / 4 账号知识库） */}
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
         <TabsList className="mb-2">
-          <TabsTrigger value="profile">账号档案</TabsTrigger>
-          <TabsTrigger value="documents">资料文件</TabsTrigger>
-          <TabsTrigger value="knowledge">账号知识库</TabsTrigger>
+          <TabsTrigger value="profile">1. 账号档案</TabsTrigger>
+          <TabsTrigger value="strategy">2. 运营策略</TabsTrigger>
+          <TabsTrigger value="documents">3. 资料文件</TabsTrigger>
+          <TabsTrigger value="knowledge">4. 账号知识库</TabsTrigger>
         </TabsList>
 
         {/* Tab 1：账号档案 */}
@@ -498,6 +630,8 @@ const AccountDetailPage: React.FC = () => {
               </div>
               <InfoItem label="竞品账号" value={account.competitorAccounts} full />
               <InfoItem label="历史爆款" value={account.historicalHits} full />
+              <InfoItem label="差异化特点与信任背书" value={account.differentiation} full />
+              <InfoItem label="平台适配与平台运营策略" value={account.platformStrategy} full />
             </CardContent>
           </Card>
 
@@ -521,9 +655,131 @@ const AccountDetailPage: React.FC = () => {
                 value={account.clientThoughts}
                 full
               />
-              <InfoItem label="合规禁忌" value={account.complianceTaboos} full />
+              <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/25 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
+                    <ShieldAlert size={14} />
+                    <span>客户级合规禁忌（只读继承自客户档案）</span>
+                  </div>
+                  {account.clientId && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs text-amber-300 hover:text-amber-200"
+                      onClick={() => navigate(`/clients/${account.clientId}`)}
+                    >
+                      去客户档案维护
+                    </Button>
+                  )}
+                </div>
+                <div className="text-sm text-foreground break-words whitespace-pre-wrap">
+                  {account.clientComplianceTaboos?.trim()
+                    ? account.clientComplianceTaboos
+                    : '暂未在所属客户档案中填写（可点击右侧按钮前往客户档案维护）'}
+                </div>
+              </div>
+              <InfoItem label="账号级合规禁忌" value={account.complianceTaboos} full />
+              <InfoItem label="商业转化目标及引导方式" value={account.conversionGuide} full />
+              <InfoItem label="出镜与配合边界" value={account.appearanceBoundary} full />
+              <InfoItem label="竞争与趋势" value={account.competitionTrend} full />
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Users size={18} className="text-primary" />
+                  关联人物志
+                </CardTitle>
+                {account.clientId ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => navigate(`/clients/${account.clientId}`)}
+                  >
+                    去客户项目维护人物志
+                  </Button>
+                ) : (
+                  <span className="text-xs text-muted-foreground">请先在编辑账号中归属客户后再关联人物志</span>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground mt-1">
+                同一人物可关联同客户下的多个账号；主要出镜人物会以其口吻参与脚本创作，其余关联人物仅作对比视角或配角，人物私密内容不会作为公开脚本素材。
+              </p>
+            </CardHeader>
+            <CardContent>
+              {(account.personaIds ?? []).length === 0 ? (
+                <div className="text-sm text-muted-foreground">暂未关联人物志，可点击右上角前往客户项目「人物志」或点击编辑本账号进行关联。</div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {(account.personaIds ?? []).map((pid) => (
+                    <Badge key={pid} variant="outline" className={pid === account.primaryPersonaId ? 'border-primary text-primary' : ''}>
+                      {pid === account.primaryPersonaId ? '主要出镜 · ' : ''}{personaNameMap.get(pid) ?? pid}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {pendingDiffs.length > 0 && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <ShieldAlert size={18} className="text-amber-600" />
+                  历史立项方案合并差异待确认（{pendingDiffs.length}）
+                </CardTitle>
+                <p className="text-xs text-muted-foreground mt-1">
+                  合并时发现原立项方案与现有账号档案内容不一致，系统未自动覆盖。请选择采用方案内容、保留现有人工内容或忽略。
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {pendingDiffs.map((d) => (
+                  <div key={d.id} className="rounded-md border border-amber-300 bg-amber-50/60 p-3 space-y-2 text-xs">
+                    <div className="font-medium text-slate-800">{d.fieldLabel || d.fieldKey}</div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <div className="rounded bg-white/70 p-2 whitespace-pre-wrap break-words">
+                        <div className="text-muted-foreground mb-1">原立项方案内容</div>
+                        {d.sourceValue || '（空）'}
+                      </div>
+                      <div className="rounded bg-white/70 p-2 whitespace-pre-wrap break-words">
+                        <div className="text-muted-foreground mb-1">当前账号档案内容</div>
+                        {d.currentValue || '（空）'}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={resolveDiffMutation.isPending}
+                        onClick={() => resolveDiffMutation.mutate({ id: d.id, action: 'adopt' })}
+                      >
+                        采用方案内容
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={resolveDiffMutation.isPending}
+                        onClick={() => resolveDiffMutation.mutate({ id: d.id, action: 'keep' })}
+                      >
+                        保留现有内容
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={resolveDiffMutation.isPending}
+                        onClick={() => resolveDiffMutation.mutate({ id: d.id, action: 'ignore' })}
+                      >
+                        忽略
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          )}
 
           <Card>
             <CardHeader className="pb-3">
@@ -539,6 +795,353 @@ const AccountDetailPage: React.FC = () => {
                 full
               />
               <InfoItem label="备注" value={account.remark} full />
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* Tab 3：运营策略（A 内容创作策略 + B 发布排期规则 + 人工创作偏好与排除记录） */}
+        <TabsContent value="strategy" className="space-y-4 mt-0">
+          <form onSubmit={handleSaveStrategy} className="space-y-4">
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Sliders size={18} className="text-primary" />
+                  A. 内容创作策略
+                </CardTitle>
+                <p className="text-xs text-muted-foreground mt-1">
+                  用于 AI 选题创作与脚本生成：主力栏目参与选题；内容形式偏好服务脚本与呈现，不强制限制本批选题数量；近期创作调整要求由人工填写。
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="pillarMix">主力栏目及内容方向</Label>
+                    <Textarea
+                      id="pillarMix"
+                      value={strategyForm.pillarMix ?? ''}
+                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                        setStrategyForm((prev) => ({ ...prev, pillarMix: e.target.value }))
+                      }
+                      placeholder="例如：栏目一 50% / 栏目二 30% / 转化案例 20%"
+                      rows={3}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="formatMix">内容呈现形式偏好</Label>
+                    <Textarea
+                      id="formatMix"
+                      value={strategyForm.formatMix ?? ''}
+                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                        setStrategyForm((prev) => ({ ...prev, formatMix: e.target.value }))
+                      }
+                      placeholder="例如：真人口播 70% / 图文图集 20% / 混剪 10%"
+                      rows={3}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="validationFocus">近期创作调整要求</Label>
+                  <Textarea
+                    id="validationFocus"
+                    value={strategyForm.validationFocus ?? ''}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      setStrategyForm((prev) => ({ ...prev, validationFocus: e.target.value }))
+                    }
+                    placeholder="选填：例如近期希望多测试的开场方式或表达调整"
+                    rows={3}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="phaseFocus">阶段性重点（人工维护，参与选题与脚本创作）</Label>
+                  <Textarea
+                    id="phaseFocus"
+                    value={strategyForm.phaseFocus ?? ''}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      setStrategyForm((prev) => ({ ...prev, phaseFocus: e.target.value }))
+                    }
+                    placeholder="选填：当前阶段的重点方向、需要重点验证的内容"
+                    rows={3}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="goalPeriod">目标周期（仅展示，不进入文案提示词）</Label>
+                  <Input
+                    id="goalPeriod"
+                    value={strategyForm.goalPeriod ?? ''}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setStrategyForm((prev) => ({ ...prev, goalPeriod: e.target.value }))
+                    }
+                    placeholder="例如：90天（3个月）"
+                  />
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Clock size={18} className="text-primary" />
+                  B. 发布排期规则
+                </CardTitle>
+                <p className="text-xs text-muted-foreground mt-1">
+                  仅服务发布日历的「需排期」提醒与真实发布任务时间建议，不会自动创建发布任务或发布作品。
+                </p>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="space-y-2">
+                    <Label>排期方式</Label>
+                    <Select
+                      value={publishRuleForm.mode ?? ''}
+                      onValueChange={(v: string) => setPublishRuleForm((prev) => ({ ...prev, mode: v as AccountPublishRule['mode'] }))}
+                    >
+                      <SelectTrigger><SelectValue placeholder="请选择排期方式" /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="daily_count">每天 N 条</SelectItem>
+                        <SelectItem value="interval_days">每 N 天 M 条</SelectItem>
+                        <SelectItem value="weekly_days">每周指定日期</SelectItem>
+                        <SelectItem value="weekly_count">每周 N 条</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="effectiveDate">生效日期</Label>
+                    <Input
+                      id="effectiveDate"
+                      type="date"
+                      value={publishRuleForm.effectiveDate ?? ''}
+                      onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, effectiveDate: e.target.value || undefined }))}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="timeSlots">偏好发布时间（可多个，逗号分隔）</Label>
+                    <Input
+                      id="timeSlots"
+                      value={timeSlotsInput}
+                      onChange={(e) => setTimeSlotsInput(e.target.value)}
+                      placeholder="例如：12:00, 19:30"
+                    />
+                  </div>
+                </div>
+
+                {(publishRuleForm.mode === 'daily_count') && (
+                  <div className="space-y-2 max-w-xs">
+                    <Label>每天发布条数</Label>
+                    <Input type="number" min={1} max={99}
+                      value={publishRuleForm.dailyCount ?? 1}
+                      onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, dailyCount: Math.max(1, Number(e.target.value) || 1) }))}
+                    />
+                  </div>
+                )}
+                {(publishRuleForm.mode === 'interval_days') && (
+                  <div className="grid grid-cols-2 gap-4 max-w-md">
+                    <div className="space-y-2">
+                      <Label>每 N 天</Label>
+                      <Input type="number" min={1} max={365}
+                        value={publishRuleForm.intervalDays ?? 2}
+                        onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, intervalDays: Math.max(1, Number(e.target.value) || 1) }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>每次作品条数</Label>
+                      <Input type="number" min={1} max={99}
+                        value={publishRuleForm.intervalCount ?? 1}
+                        onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, intervalCount: Math.max(1, Number(e.target.value) || 1) }))}
+                      />
+                    </div>
+                  </div>
+                )}
+                {(publishRuleForm.mode === 'weekly_days') && (
+                  <div className="space-y-2">
+                    <Label>每周发布日（可多选）</Label>
+                    <div className="flex flex-wrap gap-3">
+                      {[1, 2, 3, 4, 5, 6, 7].map((d) => {
+                        const label = ['一', '二', '三', '四', '五', '六', '日'][d - 1];
+                        const checked = (publishRuleForm.weeklyDays ?? []).includes(d);
+                        return (
+                          <label key={d} className="flex items-center gap-1 text-sm">
+                            <input type="checkbox" checked={checked}
+                              onChange={(e) => {
+                                const cur = new Set(publishRuleForm.weeklyDays ?? []);
+                                if (e.target.checked) cur.add(d); else cur.delete(d);
+                                setPublishRuleForm((prev) => ({ ...prev, weeklyDays: Array.from(cur).sort() }));
+                              }}
+                            />
+                            周{label}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                {(publishRuleForm.mode === 'weekly_count') && (
+                  <div className="space-y-3">
+                    <div className="space-y-2 max-w-xs">
+                      <Label>每周发布条数</Label>
+                      <Input type="number" min={1} max={99}
+                        value={publishRuleForm.weeklyCount ?? 3}
+                        onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, weeklyCount: Math.max(1, Number(e.target.value) || 1) }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label>明确执行日（选填；不选则按周均匀分布）</Label>
+                      <div className="flex flex-wrap gap-3">
+                        {[1, 2, 3, 4, 5, 6, 7].map((d) => {
+                          const label = ['一', '二', '三', '四', '五', '六', '日'][d - 1];
+                          const checked = (publishRuleForm.weeklyExecDays ?? []).includes(d);
+                          return (
+                            <label key={d} className="flex items-center gap-1 text-sm">
+                              <input type="checkbox" checked={checked}
+                                onChange={(e) => {
+                                  const cur = new Set(publishRuleForm.weeklyExecDays ?? []);
+                                  if (e.target.checked) cur.add(d); else cur.delete(d);
+                                  setPublishRuleForm((prev) => ({ ...prev, weeklyExecDays: Array.from(cur).sort() }));
+                                }}
+                              />
+                              周{label}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <Label>适用发布平台</Label>
+                  <div className="flex flex-wrap gap-3">
+                    {([['douyin', '抖音'], ['shipinhao', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站']] as Array<[Platform, string]>).map(([p, label]) => {
+                      const checked = (publishRuleForm.platforms ?? []).includes(p);
+                      return (
+                        <label key={p} className="flex items-center gap-1 text-sm">
+                          <input type="checkbox" checked={checked}
+                            onChange={(e) => {
+                              const cur = new Set<Platform>(publishRuleForm.platforms ?? []);
+                              if (e.target.checked) cur.add(p); else cur.delete(p);
+                              setPublishRuleForm((prev) => ({ ...prev, platforms: Array.from(cur) }));
+                            }}
+                          />
+                          {label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="publishRhythmNote">发布节奏说明（仅展示，不进入文案提示词）</Label>
+                  <Input
+                    id="publishRhythmNote"
+                    value={strategyForm.publishRhythmNote ?? ''}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setStrategyForm((prev) => ({ ...prev, publishRhythmNote: e.target.value }))
+                    }
+                    placeholder="选填：来自原立项方案的发布节奏说明，排期以本页发布规则为准"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-6">
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox"
+                      checked={publishRuleForm.reminderEnabled !== false}
+                      onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, reminderEnabled: e.target.checked }))}
+                    />
+                    启用自动排期提醒
+                  </label>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox"
+                      checked={publishRuleForm.paused === true}
+                      onChange={(e) => setPublishRuleForm((prev) => ({ ...prev, paused: e.target.checked }))}
+                    />
+                    暂停未来排期（不影响历史记录与已创建任务）
+                  </label>
+                </div>
+              </CardContent>
+            </Card>
+
+            <div className="flex items-center justify-between">
+              <span className="text-xs text-muted-foreground">
+                发布排期规则仅用于发布日历提醒，不会自动创建正式任务或发布作品。
+              </span>
+              <Button type="submit" disabled={updateStrategyMutation.isPending}>
+                <Save size={15} />
+                {updateStrategyMutation.isPending ? '保存中...' : '保存运营策略'}
+              </Button>
+            </div>
+          </form>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <ShieldAlert size={18} className="text-primary" />
+                创作偏好与排除记录
+              </CardTitle>
+              <p className="text-xs text-muted-foreground mt-1">
+                查看历史不喜欢记录与原因、修改人工反馈说明、撤销不喜欢并恢复候选；撤销后相关负面记忆与排除条件失效。已确认采用的选题仍按历史采用记录去重。
+              </p>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <div className="text-sm font-medium mb-2">历史不喜欢记录（{(dislikeData?.items ?? []).length}）</div>
+                {(dislikeData?.items ?? []).length === 0 ? (
+                  <div className="text-xs text-muted-foreground">暂无不喜欢记录</div>
+                ) : (
+                  <div className="space-y-2 max-h-80 overflow-y-auto">
+                    {(dislikeData?.items ?? []).map((item) => (
+                      <div key={item.id} className={`rounded-md border p-3 ${item.active ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200 bg-slate-50 opacity-70'}`}>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-sm font-medium text-slate-800">{item.title}</div>
+                          <Badge variant="outline" className={item.active ? 'text-amber-700 border-amber-300' : 'text-slate-500'}>
+                            {item.active ? '生效中' : '已撤销'}
+                          </Badge>
+                        </div>
+                        <div className="text-xs text-slate-600 mt-1">
+                          原因：{item.reasons.length > 0 ? item.reasons.join('、') : '未填写（仅作为标题文字去重与负面样本，不推断主题禁令）'}
+                          {item.customNote ? `｜补充：${item.customNote}` : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          {new Date(item.createdAt).toLocaleString('zh-CN')} · 来源 {item.source}
+                        </div>
+                        <div className="flex items-center gap-2 mt-2">
+                          <Input
+                            className="h-8 text-xs"
+                            value={dislikeNoteDraft[item.id] ?? item.customNote ?? ''}
+                            onChange={(e) => setDislikeNoteDraft((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                            placeholder="修改人工反馈说明（可不填原因）"
+                          />
+                          <Button size="sm" variant="outline"
+                            onClick={() => updateDislikeMutation.mutate({ id: item.id, customNote: dislikeNoteDraft[item.id] ?? item.customNote ?? '' })}
+                          >
+                            保存说明
+                          </Button>
+                          {item.active && (
+                            <Button size="sm" variant="outline"
+                              onClick={() => updateDislikeMutation.mutate({ id: item.id, active: false })}
+                            >
+                              撤销并恢复候选
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="text-sm font-medium mb-2">历史已采用记录（{(adoptionData?.items ?? []).length}）</div>
+                {(adoptionData?.items ?? []).length === 0 ? (
+                  <div className="text-xs text-muted-foreground">暂无历史采用记录</div>
+                ) : (
+                  <div className="space-y-1 max-h-56 overflow-y-auto text-xs text-slate-700">
+                    {(adoptionData?.items ?? []).slice(0, 100).map((item) => (
+                      <div key={item.id} className="flex justify-between gap-2 border-b border-slate-100 py-1">
+                        <span>{item.title}</span>
+                        <span className="text-slate-500 whitespace-nowrap">{item.status} · {item.source}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>
@@ -566,6 +1169,7 @@ const AccountDetailPage: React.FC = () => {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              <AudioMaterial key={accountId} disabled={uploadMutation.isPending} save={file=>uploadMutation.mutateAsync(file)} />
               <input
                 ref={fileInputRef}
                 type="file"
@@ -692,19 +1296,6 @@ const AccountDetailPage: React.FC = () => {
                         : '尚未生成'}
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  {kbSynced ? (
-                    <>
-                      <CheckCircle2 size={14} className="text-emerald-500" />
-                      <span className="text-emerald-500">已沉淀</span>
-                    </>
-                  ) : (
-                    <>
-                      <Clock size={14} className="text-muted-foreground" />
-                      <span className="text-muted-foreground">未沉淀</span>
-                    </>
-                  )}
-                </div>
               </div>
 
               {/* 主按钮 */}
@@ -717,82 +1308,11 @@ const AccountDetailPage: React.FC = () => {
                   <Sparkles size={16} />
                   {kbMutation.isPending ? '正在生成总结...' : '一键总结整理'}
                 </Button>
-                <Button
-                  onClick={() => syncMutation.mutate()}
-                  disabled={syncMutation.isPending || !kbSummary}
-                  variant="outline"
-                  className="border-emerald-600/50 text-emerald-400 hover:bg-emerald-600/10 hover:text-emerald-300"
-                >
-                  <UploadCloud size={16} />
-                  {syncMutation.isPending ? '正在同步...' : '同步到飞书'}
-                </Button>
               </div>
               <p className="text-xs text-muted-foreground">
-                基于账号档案信息 + 已上传资料文件，AI 自动整理成结构化知识库，可同步到飞书多维表格
+                基于账号档案信息 + 已上传资料文件，AI 自动整理成结构化知识库
               </p>
 
-              {/* 同步结果展示 */}
-              {syncMutation.data && (
-                <div className="p-4 rounded-lg bg-muted/30 border border-border/50 space-y-2">
-                  <div className="text-sm font-medium">
-                    {syncMutation.data.success
-                      ? '同步成功'
-                      : '同步失败'}
-                    {syncMutation.data.status === 'created' && '（新建记录）'}
-                    {syncMutation.data.status === 'updated' && '（更新记录）'}
-                  </div>
-                  {syncMutation.data.uploadedFiles &&
-                    syncMutation.data.uploadedFiles.length > 0 && (
-                      <div>
-                        <div className="text-xs text-muted-foreground mb-1">
-                          已上传文件：
-                        </div>
-                        <ul className="text-xs text-foreground/80 space-y-0.5">
-                          {syncMutation.data.uploadedFiles.map(
-                            (f: string, idx: number) => (
-                              <li key={idx}>✓ {f}</li>
-                            ),
-                          )}
-                        </ul>
-                      </div>
-                    )}
-                  {syncMutation.data.failedFiles &&
-                    syncMutation.data.failedFiles.length > 0 && (
-                      <div>
-                        <div className="text-xs text-destructive mb-1">
-                          失败文件：
-                        </div>
-                        <ul className="text-xs text-destructive/80 space-y-0.5">
-                          {syncMutation.data.failedFiles.map(
-                            (
-                              f: { fileName: string; error: string },
-                              idx: number,
-                            ) => (
-                              <li key={idx}>
-                                ✗ {f.fileName}：{f.error}
-                              </li>
-                            ),
-                          )}
-                        </ul>
-                      </div>
-                    )}
-                  {syncMutation.data.skippedFiles &&
-                    syncMutation.data.skippedFiles.length > 0 && (
-                      <div>
-                        <div className="text-xs text-muted-foreground mb-1">
-                          跳过文件：
-                        </div>
-                        <ul className="text-xs text-muted-foreground space-y-0.5">
-                          {syncMutation.data.skippedFiles.map(
-                            (f: string, idx: number) => (
-                              <li key={idx}>— {f}</li>
-                            ),
-                          )}
-                        </ul>
-                      </div>
-                    )}
-                </div>
-              )}
 
               {/* 摘要内容 */}
               {kbSummary && (
@@ -1035,6 +1555,28 @@ const AccountDetailPage: React.FC = () => {
                     rows={2}
                   />
                 </div>
+                <div className="space-y-2 md:col-span-2">
+                  <Label>差异化特点与信任背书</Label>
+                  <Textarea
+                    value={editForm.differentiation}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      updateField('differentiation', e.target.value)
+                    }
+                    placeholder="账号与同赛道相比的差异化特点、信任背书（资质、案例、经历等）"
+                    rows={3}
+                  />
+                </div>
+                <div className="space-y-2 md:col-span-2">
+                  <Label>平台适配与平台运营策略</Label>
+                  <Textarea
+                    value={editForm.platformStrategy}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      updateField('platformStrategy', e.target.value)
+                    }
+                    placeholder="不同平台的表达与运营侧重点，例如【抖音】…【视频号】…"
+                    rows={3}
+                  />
+                </div>
               </div>
             </div>
 
@@ -1099,7 +1641,112 @@ const AccountDetailPage: React.FC = () => {
                     rows={2}
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label>商业转化目标及引导方式</Label>
+                  <Textarea
+                    value={editForm.conversionGuide}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      updateField('conversionGuide', e.target.value)
+                    }
+                    placeholder="商业转化目标、转化路径与内容中的引导方式"
+                    rows={2}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>出镜与配合边界</Label>
+                  <Textarea
+                    value={editForm.appearanceBoundary}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      updateField('appearanceBoundary', e.target.value)
+                    }
+                    placeholder="人物出镜方式与配合边界，例如是否露脸、可拍摄的场景与限制"
+                    rows={2}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>竞争与趋势</Label>
+                  <Textarea
+                    value={editForm.competitionTrend}
+                    onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+                      updateField('competitionTrend', e.target.value)
+                    }
+                    placeholder="赛道竞争情况与内容趋势判断"
+                    rows={2}
+                  />
+                </div>
               </div>
+            </div>
+
+            {/* 关联人物志（仅同客户人物可选；同一人物可关联同客户多个账号） */}
+            <div className="space-y-2">
+              <div className="text-sm font-medium text-foreground">关联人物志</div>
+              {!account?.clientId ? (
+                <p className="text-xs text-muted-foreground">账号尚未归属客户，请先设置所属客户后再关联人物志。</p>
+              ) : sameClientPersonas.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  该客户下暂无人物志，请到客户项目详情页的「人物志」入口新建。
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {sameClientPersonas.map((p) => {
+                      const checked = (editForm.personaIds ?? []).includes(p.id);
+                      return (
+                        <label key={p.id} className="flex items-start gap-2 rounded-md border border-border p-2 text-sm cursor-pointer">
+                          <input
+                            type="checkbox"
+                            className="mt-1"
+                            checked={checked}
+                            onChange={(e) => {
+                              const cur = new Set(editForm.personaIds ?? []);
+                              if (e.target.checked) cur.add(p.id); else cur.delete(p.id);
+                              const nextIds = Array.from(cur);
+                              setEditForm((prev) => ({
+                                ...prev,
+                                personaIds: nextIds,
+                                primaryPersonaId: prev.primaryPersonaId && nextIds.includes(prev.primaryPersonaId)
+                                  ? prev.primaryPersonaId
+                                  : null,
+                              }));
+                            }}
+                          />
+                          <span>
+                            <span className="font-medium">{p.name}</span>
+                            {p.role ? <span className="text-xs text-muted-foreground ml-1">（{p.role}）</span> : null}
+                            {p.positioning ? (
+                              <span className="block text-xs text-muted-foreground line-clamp-2">{p.positioning}</span>
+                            ) : null}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {(editForm.personaIds ?? []).length > 0 && (
+                    <div className="space-y-1">
+                      <Label>主要出镜人物</Label>
+                      <Select
+                        value={editForm.primaryPersonaId ?? '__auto__'}
+                        onValueChange={(v: string) =>
+                          updateField('primaryPersonaId', v === '__auto__' ? null : v)
+                        }
+                      >
+                        <SelectTrigger><SelectValue placeholder="请选择主要出镜人物" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__auto__">默认（关联列表中的第一位）</SelectItem>
+                          {sameClientPersonas
+                            .filter((p) => (editForm.personaIds ?? []).includes(p.id))
+                            .map((p) => (
+                              <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-xs text-muted-foreground">
+                        主要出镜人物会以其口吻参与脚本创作；其余关联人物只作对比视角或配角，不混用口吻。
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* 其他 */}

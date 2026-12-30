@@ -13,16 +13,54 @@ import {
   ArrayMaxSize,
   ArrayUnique,
   ValidateIf,
+  ValidateNested,
+  IsObject,
 } from 'class-validator';
 import { PLATFORMS, MONETIZATION_TYPES } from '@shared/api.interface';
 import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 import type {
   AccountCreateRequest,
   AccountUpdateRequest,
+  AccountOperationStrategy,
+  AccountPublishRule,
   Platform,
   MonetizationType,
   AccountDocumentCreateRequest,
 } from '@shared/api.interface';
+
+export class AccountOperationStrategyDto implements AccountOperationStrategy {
+  @IsOptional()
+  @IsString()
+  publishFrequency?: string;
+
+  @IsOptional()
+  @IsString()
+  publishTimeSlots?: string;
+
+  @IsOptional()
+  @IsString()
+  pillarMix?: string;
+
+  @IsOptional()
+  @IsString()
+  formatMix?: string;
+
+  @IsOptional()
+  @IsString()
+  validationFocus?: string;
+
+  @IsOptional()
+  @IsString()
+  phaseFocus?: string;
+
+  @IsOptional()
+  @IsString()
+  goalPeriod?: string;
+
+  @IsOptional()
+  @IsString()
+  publishRhythmNote?: string;
+}
 
 export class AccountQueryDto {
   @IsOptional()
@@ -159,9 +197,49 @@ export class CreateAccountDto implements AccountCreateRequest {
   aiTopicSuggestions?: string;
 
   @IsOptional()
+  @IsString()
+  differentiation?: string;
+
+  @IsOptional()
+  @IsString()
+  conversionGuide?: string;
+
+  @IsOptional()
+  @IsString()
+  appearanceBoundary?: string;
+
+  @IsOptional()
+  @IsString()
+  competitionTrend?: string;
+
+  @IsOptional()
+  @IsString()
+  platformStrategy?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  personaIds?: string[];
+
+  @IsOptional()
+  @IsUUID()
+  @EmptyToUndefined()
+  primaryPersonaId?: string | null;
+
+  @IsOptional()
   @IsUUID()
   @EmptyToUndefined()
   clientId?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AccountOperationStrategyDto)
+  operationStrategy?: AccountOperationStrategyDto;
+
+  @IsOptional()
+  @IsObject()
+  publishRule?: AccountPublishRule;
 }
 
 export class UpdateAccountDto implements AccountUpdateRequest {
@@ -260,9 +338,49 @@ export class UpdateAccountDto implements AccountUpdateRequest {
   aiTopicSuggestions?: string;
 
   @IsOptional()
+  @IsString()
+  differentiation?: string;
+
+  @IsOptional()
+  @IsString()
+  conversionGuide?: string;
+
+  @IsOptional()
+  @IsString()
+  appearanceBoundary?: string;
+
+  @IsOptional()
+  @IsString()
+  competitionTrend?: string;
+
+  @IsOptional()
+  @IsString()
+  platformStrategy?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @IsUUID('4', { each: true })
+  personaIds?: string[];
+
+  @IsOptional()
+  @IsUUID()
+  @EmptyToUndefined()
+  primaryPersonaId?: string | null;
+
+  @IsOptional()
   @IsUUID()
   @EmptyToUndefined()
   clientId?: string;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AccountOperationStrategyDto)
+  operationStrategy?: AccountOperationStrategyDto;
+
+  @IsOptional()
+  @IsObject()
+  publishRule?: AccountPublishRule;
 }
 
 export class CreateAccountDocumentDto implements AccountDocumentCreateRequest {

@@ -66,7 +66,7 @@ Ensure "LOCAL_PUBLIC_BASE_URL" "http://127.0.0.1:3000"
 Ensure "VITE_LOCAL_MODE" "true"
 Ensure "VITE_LOCAL_USER_NAME" "运营者"
 Ensure "VITE_API_TIMEOUT_MS" "120000"
-Ensure "DEEPSEEK_MODEL" "deepseek-chat"
+Ensure "DEEPSEEK_MODEL" "deepseek-flash"
 Ensure "DEEPSEEK_BASE_URL" "https://api.deepseek.com"
 Remove-Item Env:\PGPASSWORD -ErrorAction SilentlyContinue
 Write-Host ".env.local 已就绪"

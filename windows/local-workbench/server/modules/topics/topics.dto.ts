@@ -6,16 +6,14 @@ import {
   Min,
   Max,
   IsIn,
+  IsNotEmpty,
+  IsBoolean,
 } from 'class-validator';
 import { Type, Transform } from 'class-transformer';
 import { WORKFLOW_STATUSES, CONTENT_FORMATS } from '@shared/api.interface';
 
 import { EmptyToUndefined } from '@server/common/decorators/empty-to-undefined';
 export class CreateTopicDto {
-  @IsOptional()
-  @IsString()
-  contentPlanId?: string;
-
   @IsString()
   accountId!: string;
 
@@ -40,10 +38,6 @@ export class CreateTopicDto {
 }
 
 export class UpdateTopicDto {
-  @IsOptional()
-  @IsString()
-  contentPlanId?: string;
-
   @IsOptional()
   @IsString()
   accountId?: string;
@@ -92,11 +86,6 @@ export class TopicQueryDto {
   @IsOptional()
   @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
   @IsString()
-  contentPlanId?: string;
-
-  @IsOptional()
-  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
-  @IsString()
   accountId?: string;
 
   @IsOptional()
@@ -124,7 +113,8 @@ export class BulkTopicStatusDto {
 
 export class GenerateTopicDto {
   @IsString()
-  contentPlanId!: string;
+  @IsNotEmpty({ message: '请选择所属账号（accountId）' })
+  accountId!: string;
 
   @IsOptional()
   @Type(() => Number)
@@ -132,7 +122,7 @@ export class GenerateTopicDto {
   @Min(1)
   @Max(200)
   @EmptyToUndefined()
-  count?: number;
+  count?: number = 50;
 
   @IsOptional()
   @IsString()
@@ -142,4 +132,42 @@ export class GenerateTopicDto {
   @IsArray()
   @IsString({ each: true })
   referenceTopics?: string[];
+}
+
+export class BulkTopicDislikeDto {
+  @IsArray()
+  @IsString({ each: true })
+  ids!: string[];
+
+  /** 用户明确选择的原因，可不传/空数组 */
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  reasons?: string[];
+
+  @IsOptional()
+  @IsString()
+  customNote?: string;
+}
+
+export class DislikeQueryDto {
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === '' ? undefined : value))
+  @IsString()
+  accountId?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => (obj[key] === 'true' || obj[key] === '1' ? 'true' : undefined))
+  @IsString()
+  includeRevoked?: string;
+}
+
+export class UpdateTopicDislikeDto {
+  @IsOptional()
+  @IsString()
+  customNote?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
 }

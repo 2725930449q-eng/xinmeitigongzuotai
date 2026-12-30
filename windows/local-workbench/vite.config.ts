@@ -64,7 +64,10 @@ export default defineConfig({
   },
   // 固定输出到 dist/client，避免预设把 root 指到 client 后产出 dist/client/client
   build: {
-    outDir: path.resolve(__dirname, 'dist/client'),
+    // 允许构建脚本输出到临时目录，成功后原子切换，避免在线服务出现窗口期
+    outDir: process.env.WB_CLIENT_OUT_DIR
+      ? path.resolve(__dirname, process.env.WB_CLIENT_OUT_DIR)
+      : path.resolve(__dirname, 'dist/client'),
     emptyOutDir: true,
   },
   resolve: {

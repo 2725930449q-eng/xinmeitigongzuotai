@@ -24,6 +24,26 @@ function log(message) {
 
 async function main() {
   const databaseUrl = process.env.DATABASE_URL;
+  // Candidate validation is restricted to the disposable LC30 cluster.
+  // Normal Windows deployment is restricted to this machine's named local DB.
+  // Never accept a remotely hosted PostgreSQL endpoint.
+  const isolatedUrl = databaseUrl ? new URL(databaseUrl) : null;
+  const isolatedMode = process.env.LC30_ISOLATED_MIGRATION === '1';
+  const isolatedTarget =
+    isolatedUrl?.protocol === 'postgresql:' &&
+    isolatedUrl.hostname === '127.0.0.1' &&
+    isolatedUrl.port === '55430' &&
+    /^\/lc30_[a-z0-9_]+$/.test(isolatedUrl.pathname);
+  const productionTarget =
+    isolatedUrl?.protocol === 'postgresql:' &&
+    isolatedUrl.hostname === '127.0.0.1' &&
+    isolatedUrl.port === '5432' &&
+    isolatedUrl.pathname === '/liangce_workbench';
+  if (!(isolatedMode ? isolatedTarget : productionTarget)) {
+    throw new Error(
+      'Migration target rejected: validation requires 127.0.0.1:55430/lc30_*; Windows deployment requires 127.0.0.1:5432/liangce_workbench.',
+    );
+  }
   if (!databaseUrl) {
     log('未配置 DATABASE_URL，跳过迁移');
     return { applied: [], skipped: true };
@@ -40,6 +60,11 @@ async function main() {
     .filter((name) => name.endsWith('.sql') && !name.startsWith('_'))
     .sort();
 
+  const safe019 = '019_windows_preserve_legacy_planning.sql';
+  if (!files.includes(safe019) || files.some((file) => file.startsWith('019') && file !== safe019)) {
+    throw new Error('019 migration blocked: only the separately named Windows data-preserving variant is allowed');
+  }
+
   if (files.length === 0) {
     log('没有迁移文件');
     return { applied: [], skipped: true };
@@ -49,6 +74,37 @@ async function main() {
   const sql = postgres(databaseUrl, { max: 1, idle_timeout: 5, connect_timeout: 15 });
 
   try {
+    const identity = await sql`SELECT current_database() AS db, inet_server_port() AS port`;
+    const expectedPort = isolatedMode ? 55430 : 5432;
+    if (identity[0].db !== isolatedUrl.pathname.slice(1) || identity[0].port !== expectedPort) {
+      throw new Error('Connected PostgreSQL identity does not match the approved local target');
+    }
+    // A competing launcher must not apply or stamp the same migration twice.
+    const lock = await sql`SELECT pg_try_advisory_lock(303001900026::bigint) AS acquired`;
+    if (!lock[0].acquired) throw new Error('Another LC30 migration is running');
+
+    // Check all existing recorded checksums before executing any new SQL.
+    // Old null checksums remain null; do not fabricate historical evidence.
+    const ledgerExists = await sql`SELECT to_regclass('public.schema_migrations') AS relation`;
+    if (ledgerExists[0].relation) {
+      const checksumColumn = await sql`
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'schema_migrations' AND column_name = 'checksum'
+      `;
+      const existing = checksumColumn.length
+        ? await sql`SELECT name, checksum FROM schema_migrations`
+        : await sql`SELECT name, NULL::text AS checksum FROM schema_migrations`;
+      for (const row of existing) {
+        if (row.name.startsWith('019') && row.name !== safe019) {
+          throw new Error('Historical original 019 execution requires independent data-loss review; migration stopped');
+        }
+        if (files.includes(row.name) && row.checksum) {
+          const body = fs.readFileSync(path.join(migrationsDir, row.name), 'utf8');
+          const actual = crypto.createHash('sha256').update(body).digest('hex');
+          if (actual !== row.checksum) throw new Error(`Recorded migration checksum mismatch: ${row.name}`);
+        }
+      }
+    }
     await sql`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         name varchar(200) PRIMARY KEY,
@@ -71,7 +127,7 @@ async function main() {
         // B-6：已执行迁移内容被改动时给出告警（不自动重跑，避免破坏数据）
         const recorded = recordedChecksums.get(file);
         if (recorded && recorded !== checksum) {
-          log(`⚠️ 迁移 ${file} 内容与执行时不一致，请确认是否有意修改`);
+          throw new Error(`Recorded migration checksum mismatch: ${file}`);
         }
         continue;
       }

@@ -98,10 +98,6 @@ export class ToTopicDto {
   @IsUUID()
   accountId!: string;
 
-  @IsOptional()
-  @IsUUID()
-  contentPlanId?: string;
-
   @IsString()
   @MinLength(2)
   @MaxLength(255)

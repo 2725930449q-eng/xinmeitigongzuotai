@@ -8,7 +8,7 @@ const temp = fs.mkdtempSync(path.join(root, 'data', 'readiness-test-'));
 const originalLoad = Module._load;
 const originalSpawn = childProcess.spawnSync;
 let mode = 'ready', calls = 0, starts = 0;
-const tables = ['account_login_status','publish_task_queue','planning_doc_conversation_messages','planning_documents','account_documents','client_documents','plan_conversation_messages','reviews','publish_items','editing_tasks','materials','scripts','topics','content_plans','plans','clients','accounts','feishu_config'];
+const tables = ['account_login_status','publish_task_queue','account_documents','client_documents','plan_conversation_messages','reviews','publish_items','editing_tasks','materials','scripts','topics','plans','clients','accounts'];
 childProcess.spawnSync = (exe, args, options) => {
   starts++;
   assert(exe.endsWith('pg_ctl.exe'));
@@ -46,12 +46,12 @@ const { loadLocalEnv, localDatabaseUrl, checkDatabase } = require('./local-readi
     for (const bad of ['', 'invalid-secret', 'postgresql://test:secret@remote.example/db', 'postgresql://localhost/db?host=remote.example']) {
       assert.throws(() => localDatabaseUrl(bad), error => !error.message.includes('secret'));
     }
-    assert.equal((await checkDatabase(url)).tableCount, 18);
+    assert.equal((await checkDatabase(url)).tableCount, 14);
     mode = 'missing'; await assert.rejects(checkDatabase(url), /required tables missing/);
     mode = 'offline'; await assert.rejects(checkDatabase(url), /Cannot connect/); assert.equal(starts, 0);
     mode = 'start'; calls = 0;
     await checkDatabase(url, { start: true }); assert.equal(starts, 1);
-    console.log('PASS: env precedence, credential redaction, loopback-only URLs, no query override, 18-table check, read-only SQL, check-only never starts, mocked safe pg_ctl restart. No real database/service changes.');
+    console.log('PASS: env precedence, credential redaction, loopback-only URLs, no query override, 14-table check, read-only SQL, check-only never starts, mocked safe pg_ctl restart. No real database/service changes.');
   } finally {
     Module._load = originalLoad; childProcess.spawnSync = originalSpawn;
     assert(path.dirname(temp) === path.join(root, 'data') && path.basename(temp).startsWith('readiness-test-'));

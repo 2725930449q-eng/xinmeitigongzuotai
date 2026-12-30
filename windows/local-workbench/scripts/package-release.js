@@ -22,7 +22,7 @@ const EXCLUDE_DIRS = new Set([
   'node_modules', 'venv', '.venv', '__pycache__', 'dist', 'build', '.next',
   'logs', 'log', 'data', 'uploads', 'backup', 'backups',
   'browser_profiles', 'browser_data', 'browser_data_sph', 'postgres', 'pg_wal', 'e2e', '.spark',
-  '.run', '.git', '.vscode', '.idea', 'coverage', '.cache', '.tmp',
+  '.run', '.git', '.vscode', '.idea', 'coverage', '.cache', '.tmp', '_sealed', '_backup',
 ]);
 
 /** 永不打包的文件 */

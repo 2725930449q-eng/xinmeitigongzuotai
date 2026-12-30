@@ -16,29 +16,44 @@ import {
 import { Input } from '@client/src/components/ui/input';
 import { Label } from '@client/src/components/ui/label';
 import { createPersona, listPersonas } from '@client/src/api/personas';
+import * as clientsApi from '@client/src/api/clients';
 import { extractErrorMessage } from '@client/src/utils/error-message';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@client/src/components/ui/select';
 
 const PersonasPage = () => {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState('');
+  const [clientId, setClientId] = useState('');
 
   const { data, isLoading } = useQuery({
     queryKey: ['personas'],
-    queryFn: listPersonas,
+    queryFn: () => listPersonas(),
   });
+  const { data: clientsData } = useQuery({
+    queryKey: ['clients'],
+    queryFn: () => clientsApi.getList({ pageSize: 100 }),
+  });
+  const clients = clientsData?.items ?? [];
 
   const items = data?.items ?? [];
 
   const createMutation = useMutation({
-    mutationFn: () => createPersona({ name: name.trim(), role: role.trim() }),
+    mutationFn: () => createPersona({ name: name.trim(), role: role.trim(), clientId: clientId || undefined }),
     onSuccess: () => {
       toast.success('人物已创建，接下来导入一段素材');
       queryClient.invalidateQueries({ queryKey: ['personas'] });
       setOpen(false);
       setName('');
       setRole('');
+      setClientId('');
     },
     onError: (error) => toast.error(extractErrorMessage(error, '创建人物失败')),
   });
@@ -180,8 +195,20 @@ const PersonasPage = () => {
                 id="persona-role"
                 value={role}
                 onChange={(event) => setRole(event.target.value)}
-                placeholder="例如：良策科技 创始人"
+                placeholder="例如：示例企业 创始人"
               />
+            </div>
+            <div className="space-y-2">
+              <Label>所属客户</Label>
+              <Select value={clientId || '__none__'} onValueChange={(v: string) => setClientId(v === '__none__' ? '' : v)}>
+                <SelectTrigger><SelectValue placeholder="选择所属客户" /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__none__">暂不指定（可稍后在客户项目或人物志详情中设置）</SelectItem>
+                  {clients.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>{c.clientName}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
           <DialogFooter>

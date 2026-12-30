@@ -7,8 +7,8 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { DRIZZLE_DATABASE, type PostgresJsDatabase } from '@lark-apaas/fullstack-nestjs-core';
-import { clients, accounts, clientDocuments } from '@server/database/schema';
-import { eq, and, desc, count, ilike, or } from 'drizzle-orm';
+import { clients, accounts, clientDocuments, personas, personaAccountLinks, profilePendingDiffs } from '@server/database/schema';
+import { eq, and, desc, count, ilike, or, inArray, isNull } from 'drizzle-orm';
 import {
   Client,
   ClientListResponse,
@@ -16,11 +16,7 @@ import {
   ClientDocument,
   ClientDocumentListResponse,
   ClientKbSummary,
-  ClientKbSyncResponse,
 } from '@shared/api.interface';
-import { FeishuApiService } from '../feishu-config/feishu-api.service';
-import { FileService } from '@lark-apaas/fullstack-nestjs-core';
-import * as fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { MAX_NOTES_CHARS, validateClientKbSummary, knowledgeMarkdown } from '@shared/client-materials';
 import type {
@@ -35,13 +31,11 @@ export class ClientsService {
 
   constructor(
     @Inject(DRIZZLE_DATABASE) private readonly db: PostgresJsDatabase,
-    private readonly feishuApiService: FeishuApiService,
-    private readonly fileService: FileService,
   ) {}
 
   private toClient(row: typeof clients.$inferSelect): Client {
     const kbSummary = row.kbSummary as unknown as ClientKbSummary | null | undefined;
-    const result: Client & { kbSummary?: ClientKbSummary; kbSynced?: boolean; kbUpdatedAt?: string } = {
+    const result: Client & { kbSummary?: ClientKbSummary; kbUpdatedAt?: string } = {
       id: row.id,
       clientName: row.clientName,
       industry: row.industry,
@@ -57,7 +51,6 @@ export class ClientsService {
       targetResult: row.targetResult,
       clientThoughts: row.clientThoughts,
       kbSummary: kbSummary ?? undefined,
-      kbSynced: row.kbSynced,
       kbUpdatedAt: row.kbUpdatedAt ? row.kbUpdatedAt.toISOString() : undefined,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -181,6 +174,11 @@ export class ClientsService {
       targetResult: row.targetResult,
       clientThoughts: row.clientThoughts,
       complianceTaboos: row.complianceTaboos,
+      differentiation: row.differentiation,
+      conversionGuide: row.conversionGuide,
+      appearanceBoundary: row.appearanceBoundary,
+      competitionTrend: row.competitionTrend,
+      platformStrategy: row.platformStrategy,
       clientId: row.clientId ?? undefined,
       clientName: clientResult[0].clientName,
       createdAt: row.createdAt.toISOString(),
@@ -438,7 +436,6 @@ export class ClientsService {
       .update(clients)
       .set({
         kbSummary: summary as unknown as typeof clients.$inferInsert['kbSummary'],
-        kbSynced: false,
         kbUpdatedAt: new Date(),
         updatedAt: new Date(),
       })
@@ -452,194 +449,4 @@ export class ClientsService {
     return this.toClient(updated[0]);
   }
 
-  async syncKbToFeishu(clientId: string): Promise<ClientKbSyncResponse> {
-    const client = await this.getById(clientId);
-    const clientWithKb = client as Client & { kbSummary?: ClientKbSummary };
-    if (!clientWithKb.kbSummary) {
-      return {
-        success: false,
-        message: '请先生成知识库摘要后再同步到飞书',
-      };
-    }
-
-    const TABLE_ID = 'tblWX82RnlAyoGBJ';
-    const kb = clientWithKb.kbSummary;
-    const details: {
-      fileUploaded?: boolean;
-      recordUpdated?: boolean;
-      recordCreated?: boolean;
-      uploadedFiles?: string[];
-      failedFiles?: Array<{ name: string; reason: string }>;
-      skippedFiles?: string[];
-    } = {};
-
-    let newFileTokens: string[] = [];
-    const uploadedFiles: string[] = [];
-    const failedFiles: Array<{ name: string; reason: string }> = [];
-    const skippedFiles: string[] = [];
-    try {
-      const docs = await this.getSuccessDocumentsText(clientId);
-      for (const doc of docs) {
-        if (!doc.filePath) {
-          skippedFiles.push(`${doc.fileName}（无文件路径）`);
-          continue;
-        }
-        try {
-          let buffer: Buffer;
-          if (doc.bucketId) {
-            const result = await this.fileService.download(doc.filePath).asStream();
-            const chunks: Uint8Array[] = [];
-            for await (const chunk of result.content) {
-              chunks.push(chunk);
-            }
-            buffer = Buffer.concat(chunks);
-          } else if (fs.existsSync(doc.filePath)) {
-            buffer = fs.readFileSync(doc.filePath);
-          } else {
-            skippedFiles.push(`${doc.fileName}（文件不可读取）`);
-            continue;
-          }
-          const token = await this.feishuApiService.uploadFileToBitable(
-            TABLE_ID,
-            '',
-            doc.fileName,
-            doc.fileSize,
-            buffer,
-            doc.fileType,
-          );
-          newFileTokens.push(token);
-          uploadedFiles.push(doc.fileName);
-        } catch (uploadErr: unknown) {
-          const reason = uploadErr instanceof Error ? uploadErr.message : String(uploadErr);
-          failedFiles.push({ name: doc.fileName, reason });
-          this.logger.warn(`上传文件 ${doc.fileName} 到飞书失败: ${reason}`);
-        }
-      }
-      if (uploadedFiles.length > 0) {
-        details.fileUploaded = true;
-        details.uploadedFiles = uploadedFiles;
-      }
-      if (failedFiles.length > 0) {
-        details.failedFiles = failedFiles;
-      }
-      if (skippedFiles.length > 0) {
-        details.skippedFiles = skippedFiles;
-      }
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : String(err);
-      this.logger.warn(`文件上传阶段失败，继续执行记录同步: ${errMsg}`);
-      details.failedFiles = [{ name: '上传流程异常', reason: errMsg }];
-    }
-
-    try {
-      const existing = await this.feishuApiService.findRecordByPrimaryField(
-        TABLE_ID,
-        '客户名称',
-        client.clientName,
-      );
-
-      const summaryText = this.formatKbSummaryText(kb);
-      const todoText = kb.todoList?.map((t: { item: string; priority: string }) => `[${t.priority}] ${t.item}`).join('\n') || '';
-
-      const fields: Record<string, unknown> = {
-        '客户名称': client.clientName,
-        '业务/产品': client.businessProduct,
-        '目标人群': client.targetAudience,
-        '核心卖点': client.coreSellingPoints,
-        '近期推广目标': client.recentPromotionGoals,
-        '客户现状': client.currentSituation,
-        '目标结果': client.targetResult,
-        '客户想法与偏好': client.clientThoughts,
-        '知识库摘要': summaryText,
-        '待补充项': todoText,
-      };
-
-      if (client.industry) {
-        fields['所属行业'] = client.industry;
-      }
-
-      fields['备注'] = client.remark || '';
-
-      if (newFileTokens.length > 0) {
-        fields['资料附件'] = newFileTokens.map((t: string) => ({ file_token: t }));
-      }
-
-      let recordId: string;
-      if (existing) {
-        await this.feishuApiService.updateBitableRecord(TABLE_ID, existing.recordId, fields);
-        recordId = existing.recordId;
-        details.recordUpdated = true;
-      } else {
-        recordId = await this.feishuApiService.createBitableRecord(TABLE_ID, fields);
-        details.recordCreated = true;
-      }
-
-      await this.db
-        .update(clients)
-        .set({
-          kbSynced: true,
-          kbUpdatedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(eq(clients.id, clientId));
-
-      return {
-        success: true,
-        message: existing ? '客户知识库已更新到飞书多维表格' : '已在飞书多维表格创建客户知识库记录',
-        recordId,
-        syncedAt: new Date().toISOString(),
-        details,
-      };
-    } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-
-      await this.db
-        .update(clients)
-        .set({
-          kbSynced: false,
-          updatedAt: new Date(),
-        })
-        .where(eq(clients.id, clientId));
-
-      let userMessage = `同步失败: ${errMsg}`;
-      if (errMsg.includes('99991672') || errMsg.includes('Permission') || errMsg.includes('权限')) {
-        userMessage = `${errMsg}\n\n请确认：\n1. 在飞书开发者后台已申请 bitable:app 权限\n2. 将「良策知识库」多维表格分享给该应用（添加文档应用为协作者）\n3. 应用版本已发布并通过管理员审核`;
-      } else if (errMsg.includes('字段') || errMsg.includes('field') || errMsg.includes('不存在')) {
-        userMessage = `${errMsg}\n\n飞书 Base 客户信息表中缺少必要字段。请检查表中是否包含：客户名称、所属行业、业务/产品、目标人群、核心卖点、近期推广目标、客户现状、目标结果、客户想法与偏好、知识库摘要、待补充项、资料附件等字段。`;
-      }
-
-      return {
-        success: false,
-        message: userMessage,
-        details,
-      };
-    }
-  }
-
-  private formatKbSummaryText(kb: ClientKbSummary): string {
-    const lines: string[] = [];
-    if (kb.overview) {
-      lines.push('【客户概览】');
-      lines.push(kb.overview);
-    }
-    if (kb.business) {
-      lines.push('\n【业务与产品】');
-      lines.push(kb.business);
-    }
-    if (kb.targets) {
-      lines.push('\n【目标与诉求】');
-      lines.push(kb.targets);
-    }
-    if (kb.keyInfo) {
-      lines.push('\n【关键信息】');
-      lines.push(kb.keyInfo);
-    }
-    if (kb.todoList && kb.todoList.length > 0) {
-      lines.push('\n【待补充项】');
-      for (const item of kb.todoList) {
-        lines.push(`- [${item.priority}] ${item.item}`);
-      }
-    }
-    return lines.join('\n');
-  }
 }

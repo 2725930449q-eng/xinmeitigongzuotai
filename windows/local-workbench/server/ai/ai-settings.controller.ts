@@ -33,6 +33,19 @@ export class AiSettingsController {
     this.protect(req, res, true);
     return this.settings.save(body);
   }
+  @Post('switch')
+  switchProvider(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: { id: string }) {
+    this.protect(req, res, true);
+    return this.settings.switchRuntimeProvider(body?.id);
+  }
+  @Post('check')
+  async check(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    this.protect(req, res, true);
+    if (this.testing) throw new HttpException('已有检测进行中，请勿重复提交', 429);
+    this.testing = true;
+    try { return await this.settings.checkCapability(body); }
+    finally { this.testing = false; }
+  }
   @Post('test')
   async test(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
     this.protect(req, res, true);

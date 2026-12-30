@@ -7,9 +7,7 @@ import Layout from './components/Layout';
 import NotFound from './pages/NotFound/NotFound';
 import SettingsPage from './pages/settings';
 import DashboardPage from './pages/dashboard';
-import PlansPage from './pages/plans';
-import PlanningPage from './pages/planning';
-import PlanningDocPage from './pages/planning/doc';
+import AiAssistantPage from './pages/ai-assistant';
 import TopicsPage from './pages/topics';
 import TopicDetailPage from './pages/topics/TopicDetailPage';
 import ScriptRecordsPage from './pages/scripts/ScriptRecordsPage';
@@ -30,6 +28,7 @@ import PersonasPage from './pages/knowledge/personas';
 import PersonaDetailPage from './pages/knowledge/personas/PersonaDetailPage';
 import RadarPage from './pages/topics/radar';
 import MethodologyPage from './pages/knowledge/methodology';
+import LearningPage from './pages/knowledge/learning';
 import ViralPage from './pages/knowledge/viral';
 import ViralDetailPage from './pages/knowledge/viral/detail';
 
@@ -40,9 +39,11 @@ const RoutesComponent = () => {
       <Route element={<Layout />}>
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="plans" element={<PlansPage />} />
-        <Route path="planning" element={<PlanningPage />} />
-        <Route path="planning/:id" element={<PlanningDocPage />} />
+        <Route path="ai-assistant" element={<AiAssistantPage />} />
+        <Route path="ai-assistant/:conversationId" element={<AiAssistantPage />} />
+        <Route path="plans" element={<Navigate to="/accounts" replace />} />
+        <Route path="planning" element={<Navigate to="/accounts" replace />} />
+        <Route path="planning/*" element={<Navigate to="/accounts" replace />} />
         <Route path="topics" element={<TopicsPage />} />
         <Route path="topics/library" element={<TopicsPage />} />
         <Route path="topics/radar" element={<RadarPage />} />
@@ -63,6 +64,7 @@ const RoutesComponent = () => {
         <Route path="clients" element={<ClientsPage />} />
         <Route path="clients/:id" element={<ClientDetailPage />} />
         <Route path="knowledge/methodology" element={<MethodologyPage />} />
+        <Route path="knowledge/learning" element={<LearningPage />} />
         <Route path="knowledge/viral" element={<ViralPage />} />
         <Route path="knowledge/viral/:id" element={<ViralDetailPage />} />
         <Route path="knowledge/personas" element={<PersonasPage />} />

@@ -164,7 +164,7 @@ export class ViralService {
           this.logger.warn(`音频片段 ${segments[i]} 超过 8MB，跳过`);
           continue;
         }
-        const result = await this.capability.transcribe(buffer, segments[i]);
+        const result = await this.capability.transcribeViralPiece(buffer);
         if (result.segments.length > 0) {
           parts.push(
             result.segments
@@ -278,12 +278,13 @@ export class ViralService {
       const usage = (phrase.usage ?? '').trim();
 
       const existing = await this.db
-        .select({ id: viralPhrases.id })
+        .select({ id: viralPhrases.id, workId: viralPhrases.workId })
         .from(viralPhrases)
         .where(eq(viralPhrases.text, text))
         .limit(1);
 
       if (existing.length > 0) {
+        if (existing[0].workId !== workId) continue; // 历史表按全文唯一，禁止覆盖其他作品
         await this.db
           .update(viralPhrases)
           .set({ usage, hookType: hookType.slice(0, 50), updatedAt: new Date() })
@@ -415,11 +416,13 @@ export class ViralService {
   }
 
   /** 写作时可引用的句式（限制条数，避免提示词膨胀） */
-  async phrasesForPrompt(limit = 8): Promise<string> {
+  async phrasesForPrompt(limit = 8, accountId?: string): Promise<string> {
+    if (!accountId) return '';
     const rows = await this.db
       .select({ text: viralPhrases.text, usage: viralPhrases.usage })
       .from(viralPhrases)
-      .where(eq(viralPhrases.enabled, true))
+      .innerJoin(viralWorks, eq(viralWorks.id, viralPhrases.workId))
+      .where(and(eq(viralPhrases.enabled, true), eq(viralWorks.accountId, accountId)))
       .orderBy(desc(viralPhrases.createdAt))
       .limit(limit);
 

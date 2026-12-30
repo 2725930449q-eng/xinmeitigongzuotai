@@ -4,7 +4,7 @@ import {
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { asc, count, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, sql } from 'drizzle-orm';
 import {
   PLATFORM_LABELS,
   WORKFLOW_STATUS_LABELS,
@@ -73,7 +73,10 @@ export class DashboardService {
         })
         .from(publishItems)
         .where(
-          sql`(${publishItems.publishData}->>'views')::numeric > 100000`,
+          and(
+            eq(publishItems.status, 'published'),
+            sql`(${publishItems.publishData}->>'views')::numeric > 100000`,
+          ),
         ),
 
       // 5. 最近7天内容生成趋势（按 topics 创建时间分组）
@@ -109,7 +112,6 @@ export class DashboardService {
       this.db
         .select({
           id: topics.id,
-          contentPlanId: topics.contentPlanId,
           accountId: topics.accountId,
           title: topics.title,
           contentFormat: topics.contentFormat,
@@ -190,7 +192,6 @@ export class DashboardService {
     // 8. 最近选题
     const recentTopics: Topic[] = recentTopicsRows.map((row) => ({
       id: row.id,
-      contentPlanId: row.contentPlanId ?? '',
       accountId: row.accountId,
       accountName: row.accountName ?? '',
       title: row.title,

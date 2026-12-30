@@ -28,7 +28,6 @@ import type {
   AccountListResponse,
   AccountDocumentListResponse,
   AccountKbSummary,
-  AccountSyncFeishuResponse,
 } from '@shared/api.interface';
 import type {
   ClientProfileToStructuredKnowledgeOneInput,
@@ -260,7 +259,7 @@ export class AccountsController {
   @Post(':id/generate-kb')
   async generateKb(
     @Param('id') id: string,
-  ): Promise<{ summary: AccountKbSummary; kbSynced: boolean }> {
+  ): Promise<{ summary: AccountKbSummary }> {
     const account = await this.accountsService.getById(id);
     const docs = await this.accountsService.getSuccessDocumentsText(id);
 
@@ -323,22 +322,8 @@ export class AccountsController {
         : [],
     };
 
-    const updated = await this.accountsService.updateKbSummary(id, summary);
-    const updatedWithKb = updated as Account & {
-      kbSummary?: AccountKbSummary;
-      kbSynced?: boolean;
-    };
+    await this.accountsService.updateKbSummary(id, summary);
 
-    return {
-      summary,
-      kbSynced: updatedWithKb.kbSynced ?? false,
-    };
-  }
-
-  @Post(':id/sync-to-feishu')
-  async syncKbToFeishu(
-    @Param('id') id: string,
-  ): Promise<AccountSyncFeishuResponse> {
-    return this.accountsService.syncKbToFeishu(id);
+    return { summary };
   }
 }

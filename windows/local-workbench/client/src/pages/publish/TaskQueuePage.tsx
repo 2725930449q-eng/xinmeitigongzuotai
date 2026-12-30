@@ -7,7 +7,6 @@ import {
   Video,
   Music2,
   ExternalLink,
-  Upload,
   Trash2,
   Ban,
   RotateCcw,
@@ -28,10 +27,8 @@ import { Badge } from '@client/src/components/ui/badge';
 import {
   Dialog,
   DialogContent,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from '@client/src/components/ui/dialog';
 import {
   Select,
@@ -40,7 +37,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@client/src/components/ui/select';
-import { Input } from '@client/src/components/ui/input';
 import { Label } from '@client/src/components/ui/label';
 import {
   Table,
@@ -51,39 +47,28 @@ import {
   TableRow,
 } from '@client/src/components/ui/table';
 import {
-  RadioGroup,
-  RadioGroupItem,
-} from '@client/src/components/ui/radio-group';
-import {
   usePublishTaskList,
-  useCreatePublishTaskBatch,
-  useAccountLoginStatusList,
   useAccountsSimple,
   usePublishTaskLogs,
   useRequestLoginCheck,
   useDeletePublishTask,
   useRetryPublishTask, useCancelPublishTask } from '@client/src/hooks/usePublishTaskQueue';
 import * as publishTaskQueueApi from '@client/src/api/publish-task-queue';
-import * as scriptsApi from '@client/src/api/scripts';
 import { useQuery } from '@tanstack/react-query';
 import { showConfirm } from '@client/src/lib/local-ui';
-import { Checkbox } from '@client/src/components/ui/checkbox';
 import {
   TASK_QUEUE_STATUSES,
   TASK_QUEUE_STATUS_LABELS,
   TASK_QUEUE_PLATFORMS,
   TASK_QUEUE_PLATFORM_LABELS,
-  LOGIN_STATUS_LABELS,
   type TaskQueueStatus,
   type TaskQueuePlatform,
   type LoginStatusValue,
   type PublishTaskQueueItem,
 } from '@shared/api.interface';
 import { logger } from '@lark-apaas/client-toolkit/logger';
-import { uploadVideo } from '@client/src/api/publish-task-queue';
-import CreatePublishTaskDialog from '@client/src/components/publish/CreatePublishTaskDialog';
 import { extractErrorMessage } from '@client/src/utils/error-message';
-import { accountPlatformLabels, decodeAccountPlatforms } from '@shared/account-platforms';
+import CreatePublishTaskDialog from '@client/src/components/publish/CreatePublishTaskDialog';
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_PAGE_SIZE = 10;
@@ -103,7 +88,6 @@ function failedPlatforms(item: PublishTaskQueueItem): PublishTaskQueueItem['plat
 function hasRetryable(item: PublishTaskQueueItem): boolean {
   return failedPlatforms(item).length > 0;
 }
-
 const statusBadgeVariant: Record<TaskQueueStatus, string> = {
   pending: 'secondary',
   running: 'default',
@@ -159,7 +143,9 @@ const TaskQueuePage = () => {
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [page, setPage] = useState<number>(DEFAULT_PAGE);
   const [dialogOpen, setDialogOpen] = useState(false);
+
   const [logTask, setLogTask] = useState<PublishTaskQueueItem | null>(null);
+
   const { data: accounts } = useAccountsSimple();
 
   const query = useMemo(() => {
@@ -194,12 +180,6 @@ const TaskQueuePage = () => {
           新建任务
         </Button>
       </div>
-
-      <CreatePublishTaskDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        theme="dark"
-      />
 
       {/* 筛选区 */}
       <Card className="bg-slate-800 border-slate-700/50">
@@ -574,6 +554,13 @@ const TaskQueuePage = () => {
           {logTask && <TaskLogPanel task={logTask} />}
         </DialogContent>
       </Dialog>
+
+      <CreatePublishTaskDialog
+        open={dialogOpen}
+        onOpenChange={setDialogOpen}
+        theme="dark"
+        allowPlanOnly={false}
+      />
     </div>
   );
 };

@@ -6,13 +6,36 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { checkAssistantAudio, assistantAudioOptions } from '@/api/ai-assistant';
 import AsrSettingsCard from './AsrSettingsCard';
 
+type ProviderProtocol = 'chat' | 'responses' | 'gemini';
+
+type ProviderCapabilities = {
+  webSearchNative?: boolean;
+  asrNative?: boolean;
+  reasoning?: boolean;
+  vision?: boolean;
+  tools?: boolean;
+  notes?: string[];
+};
+
 type ProviderStatus = {
+  audioDestination?: string | null;
   id: string;
   label: string;
   baseUrl: string;
   model: string;
+  protocol: ProviderProtocol;
+  protocolLabel?: string;
+  capabilities?: ProviderCapabilities;
+  adapters?: { chat: boolean; search: boolean; audio: boolean; thinking: boolean };
+  thinking?: Array<{ mode: string; label: string; enabled: boolean; reason?: string }>;
+  capabilityChecks?: {
+    search?: { at: string; ok: boolean; note: string } | null;
+    audio?: { at: string; ok: boolean; note: string } | null;
+    modes?: Partial<Record<'fast' | 'standard' | 'deep', { at: string; ok: boolean; note: string }>>;
+  } | null;
   hasApiKey: boolean;
   keyHint: string;
 };
@@ -24,11 +47,12 @@ type Status = {
   tools: { baseUrl: string; hasApiKey: boolean; keyHint: string };
 };
 
-type Result = { ok: boolean; message: string; elapsedMs?: number };
+type Result = { index?: number; ok: boolean; message: string; sections?: Array<{ label: string; ok: boolean | null; detail: string }> };
 
 /** 页面里正在编辑的一行（id 为空表示还没保存的新服务商） */
 type Draft = {
   id: string | null;
+  protocol: ProviderProtocol;
   label: string;
   baseUrl: string;
   model: string;
@@ -39,33 +63,33 @@ type Draft = {
 const headers = { 'x-local-workbench': '1' };
 
 const TEMPLATES: Record<string, Omit<Draft, 'id' | 'hasApiKey'>> = {
+  gpt: { label: 'GPT（官方）', protocol: 'responses', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1', apiKey: '' },
+  gptRelay: { label: 'GPT（中转）', protocol: 'chat', baseUrl: '', model: 'gpt-4.1', apiKey: '' },
+  google: { label: 'Gemini（官方）', protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-2.5-flash', apiKey: '' },
   deepseek: {
+    protocol: 'chat',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     apiKey: '',
   },
   gemini: {
-    label: 'Gemini',
+    label: 'Gemini（中转）', protocol: 'chat',
     // 中转站/代理：填你手上的 OpenAI 兼容地址（到 /v1 或根路径都行，别带 /chat/completions）
     baseUrl: '',
     model: 'gemini-2.5-flash',
     apiKey: '',
   },
-  custom: { label: '自定义服务商', baseUrl: '', model: '', apiKey: '' },
+  custom: { label: '自定义服务商', protocol: 'chat', baseUrl: '', model: '', apiKey: '' },
 };
 
 function errorMessage(error: unknown) {
   if (isAxiosError(error)) {
-    // 后端统一异常格式：{ error: { code, message } }；优先展示具体校验原因
     const data = error.response?.data as
-      | { message?: string; error?: { message?: string } }
+      | { error?: { message?: string }; message?: string }
       | undefined;
     const message = data?.error?.message || data?.message;
     if (typeof message === 'string' && message.trim()) return message;
-    // 有 HTTP 响应但没解析出 message：说明后端在，只是报错，别误导成「后端未启动」
-    if (error.response) return `请求失败（HTTP ${error.response.status}）`;
-    if (error.code === 'ECONNABORTED') return '请求超时，请稍后重试。';
   }
   return '请求失败，请确认本地后端已启动。';
 }
@@ -73,6 +97,7 @@ function errorMessage(error: unknown) {
 function toDrafts(status: Status): Draft[] {
   return status.providers.map((item) => ({
     id: item.id,
+    protocol: item.protocol ?? 'chat',
     label: item.label,
     baseUrl: item.baseUrl,
     model: item.model,
@@ -87,9 +112,29 @@ export default function AiSettingsPage() {
   const [activeId, setActiveId] = useState('');
   const [toolsBaseUrl, setToolsBaseUrl] = useState('');
   const [toolsApiKey, setToolsApiKey] = useState('');
-  const [busy, setBusy] = useState<'load' | 'save' | 'test' | 'switch' | 'tools' | null>('load');
+  const [audioNote, setAudioNote] = useState('');
+  const [audioRoutes, setAudioRoutes] = useState<string[]>([]);
+  const target = status?.active;
+  useEffect(() => {
+    let valid = true;
+    setAudioNote('');
+    void assistantAudioOptions().then(items => { if (valid) setAudioRoutes(items); }).catch(() => { if (valid) setAudioRoutes([]); });
+    return () => { valid = false; };
+  }, [status]);
+  const verifyAudio = async () => {
+    if (!target?.audioDestination || busy || !window.confirm(`向已保存线路 ${target.audioDestination} 发送一段固定测试语音，可能计费。不会发送业务录音。确认验证？`)) return;
+    setBusy('audio'); setAudioNote('');
+    try {
+      const checked = await checkAssistantAudio(target.id, target.audioDestination);
+      const routes = await assistantAudioOptions();
+      setAudioRoutes(routes);
+      setAudioNote(checked.ok && routes[0] === target.audioDestination ? '测试语音已正确转写，当前模型优先。' : checked.ok ? '线路已变化，请刷新。' : checked.note);
+    } catch (err) { setAudioNote(errorMessage(err) + ' 请先核对账单再重试。'); }
+    finally { setBusy(null); }
+  };
+  const [busy, setBusy] = useState<'audio' | 'load' | 'save' | 'test' | 'switch' | 'tools' | null>('load');
   const [result, setResult] = useState<Result | null>(null);
-  const [testTarget, setTestTarget] = useState<number | 'tools' | null>(null);
+  const [testTarget, setTestTarget] = useState<number | null>(null);
 
   const applyStatus = (data: Status) => {
     setStatus(data);
@@ -141,6 +186,7 @@ export default function AiSettingsPage() {
         providers: drafts.map((item) => ({
           ...(item.id ? { id: item.id } : {}),
           label: item.label,
+          protocol: item.protocol,
           baseUrl: item.baseUrl,
           model: item.model,
           ...(item.apiKey ? { apiKey: item.apiKey } : {}),
@@ -178,19 +224,23 @@ export default function AiSettingsPage() {
 
   const testProvider = async (index: number) => {
     const draft = drafts[index];
+    if (!draft.baseUrl.trim() || !draft.model.trim() || (!draft.hasApiKey && !draft.apiKey.trim())) {
+      setResult({ index, ok: false, message: '请填写接口地址、模型和对应的密钥。' });
+      return;
+    }
+    if (!window.confirm(`测试 ${draft.model} 的基础、联网和标准思考。最多发送 3 次请求，服务商可能计费。继续吗？`)) return;
     setBusy('test');
     setTestTarget(index);
     setResult(null);
     try {
-      const payload = draft.id
-        ? { providerId: draft.id, ...(draft.apiKey ? { apiKey: draft.apiKey } : {}) }
-        : { baseUrl: draft.baseUrl, model: draft.model, apiKey: draft.apiKey };
-      const { data } = await axiosForBackend.post<Result>('/api/settings/ai/test', payload, {
-        headers,
-      });
-      setResult({ ...data, message: `${draft.label || '服务商'}：${data.message}` });
+      const { data } = await axiosForBackend.post<Result>('/api/settings/ai/test', {
+        unified: true, confirmed: true, providerId: draft.id,
+        protocol: draft.protocol, baseUrl: draft.baseUrl, model: draft.model,
+        ...(draft.apiKey ? { apiKey: draft.apiKey } : {}),
+      }, { headers, timeout: 110000 });
+      setResult({ ...data, index });
     } catch (error) {
-      setResult({ ok: false, message: errorMessage(error) });
+      setResult({ index, ok: false, message: errorMessage(error) });
     } finally {
       setBusy(null);
       setTestTarget(null);
@@ -237,10 +287,7 @@ export default function AiSettingsPage() {
           </div>
         </CardHeader>
         <CardContent className="space-y-4 p-5">
-          <p className="text-xs text-muted-foreground">
-            可保存多个 OpenAI 兼容服务商（DeepSeek、Gemini 中转站、自定义），点单选框即切换，所有 AI
-            功能立即使用当前服务商。
-          </p>
+          <p className="text-xs text-muted-foreground">测试仅使用当前填写的线路，不会切换模型。</p>
 
           {drafts.length === 0 && (
             <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -308,7 +355,28 @@ export default function AiSettingsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                {result?.index === index && (
+                  <div role="status" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                    {result.ok || !result.sections ? (
+                      <span className={result.ok ? 'text-emerald-600' : 'text-red-500'}>{result.message}</span>
+                    ) : result.sections.map(section => (
+                      <span key={section.label} className={section.ok === null ? 'text-muted-foreground' : section.ok ? 'text-emerald-600' : 'text-red-500'}>
+                        {section.label}：{section.detail}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <fieldset disabled={busy === 'test'} className="grid min-w-0 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label htmlFor={`protocol-${index}`}>接口协议</Label>
+                    <select id={`protocol-${index}`} className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={draft.protocol} disabled={busy !== null}
+                      onChange={(e) => updateDraft(index, { protocol: e.target.value as ProviderProtocol })}>
+                      <option value="chat">Chat Completions 兼容（含 DeepSeek）</option>
+                      <option value="responses">OpenAI Responses API</option>
+                      <option value="gemini">Gemini 原生 API</option>
+                    </select>
+                  </div>
                   <div className="space-y-1.5 sm:col-span-2">
                     <Label>API 地址</Label>
                     <Input
@@ -323,7 +391,7 @@ export default function AiSettingsPage() {
                       value={draft.model}
                       maxLength={150}
                       onChange={(e) => updateDraft(index, { model: e.target.value })}
-                      placeholder="deepseek-chat / gemini-2.5-flash"
+                      placeholder="deepseek-flash / gemini-2.5-flash"
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -337,12 +405,17 @@ export default function AiSettingsPage() {
                       placeholder={draft.hasApiKey ? '已保存，留空不修改' : '输入密钥'}
                     />
                   </div>
-                </div>
+                </fieldset>
               </div>
             ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {['gpt', 'gptRelay', 'google'].map(key => (
+              <Button key={key} type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => addProvider(key)}>
+                <Plus size={14} />{TEMPLATES[key].label}
+              </Button>
+            ))}
             <Button type="button" variant="outline" size="sm" disabled={busy !== null} onClick={() => addProvider('deepseek')}>
               <Plus size={14} />DeepSeek
             </Button>
@@ -370,8 +443,7 @@ export default function AiSettingsPage() {
         </CardHeader>
         <CardContent className="space-y-3 p-5">
           <p className="text-xs text-muted-foreground">
-            这两项走 DeepSeek 的 /v1/tools 接口，和上面的对话模型分开配置。切换对话模型不会影响它们，
-            换成不支持的工具商时在这里保持原来的 DeepSeek 地址和密钥即可。
+            GPT 和 Gemini 中转线路使用自身联网服务，无需在这里另配搜索。
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -416,7 +488,7 @@ export default function AiSettingsPage() {
           <Loader2 className="animate-spin" size={16} />处理中…
         </p>
       )}
-      {result && (
+      {result && result.index === undefined && (
         <div
           role="status"
           className={`rounded-lg border p-3 text-sm ${
@@ -426,10 +498,18 @@ export default function AiSettingsPage() {
           }`}
         >
           {result.message}
-          {result.elapsedMs !== undefined && <span>（{(result.elapsedMs / 1000).toFixed(1)} 秒）</span>}
         </div>
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-4">
+        <div className="min-w-0 flex-1 text-sm">
+          <strong>语音转写</strong> · {target?.model || '未配置模型'}
+          <p className="mt-1 break-all text-xs text-muted-foreground">{audioRoutes[0] ? `默认：${audioRoutes[0]}` : target?.audioDestination ? '暂无可用线路，请先验证当前模型或配置独立转写。' : '当前模型未提供可验证的语音线路，请配置独立转写。'}</p>
+          <p className="text-xs text-muted-foreground">优先使用已验证的原生能力，独立服务须确认后才会接收录音。</p>
+          {audioNote && <p role="status" className="mt-1 text-xs">{audioNote}</p>}
+        </div>
+        <Button type="button" variant="outline" disabled={!target?.audioDestination || busy !== null} onClick={() => void verifyAudio()}>{busy === 'audio' ? '验证中…' : '验证语音'}</Button>
+      </div>
       <AsrSettingsCard />
     </div>
   );

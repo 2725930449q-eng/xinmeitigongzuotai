@@ -68,27 +68,6 @@ const LoginStatusPage = () => {
     },
   });
 
-  const dashboardMutation = useMutation({
-    mutationFn: (body: { accountId: string; platform: string }) =>
-      api.openAccountDashboard(body),
-    onSuccess: (result) => {
-      if (!result?.running) {
-        toast.error(result?.error || '未能打开后台窗口，请点「环境自检」查看原因', {
-          duration: 8000,
-        });
-        return;
-      }
-      toast.success('已打开平台后台窗口，使用完毕后关闭浏览器即可');
-    },
-    onError: (error: unknown) => {
-      const message =
-        (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
-          ?.message ||
-        (error instanceof Error ? error.message : '');
-      toast.error(message || '打开后台失败，请稍后重试', { duration: 8000 });
-    },
-  });
-
   const [envOpen, setEnvOpen] = useState(false);
   const { data: envInfo, isFetching: envLoading, refetch: refetchEnv } = useQuery({
     queryKey: ['publish-agent-env'],
@@ -97,14 +76,75 @@ const LoginStatusPage = () => {
     refetchInterval: envOpen ? 5000 : false,
   });
 
+  const dashboardMutation = useMutation({
+    mutationFn: (body: { accountId: string; platform: string }) =>
+      api.openDashboardSession(body),
+    onSuccess: (result) => {
+      if (!result?.running) {
+        toast.error(result?.error || '未能打开平台后台浏览器，请点「环境自检」查看原因');
+        return;
+      }
+      toast.success('已打开对应平台后台浏览器');
+    },
+    onError: (error: unknown) => {
+      const message =
+        (error as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
+          ?.message ||
+        (error instanceof Error ? error.message : '');
+      toast.error(message || '打开后台失败，请点「环境自检」查看原因', {
+        duration: 8000,
+      });
+    },
+  });
+
   const clearMutation = useMutation({
     mutationFn: (body: { accountId: string; platform: string }) =>
       api.clearLoginSession(body),
-    onSuccess: () => {
+    onSuccess: (result, job) => {
+      if (!result.cleared) {
+        toast.error(result.remark || '未能完成清除，请先关闭对应窗口');
+        return;
+      }
+      setNotes((prev) => ({ ...prev, [`${job.accountId}:${job.platform}`]: '' }));
       toast.success('已清除该平台的登录状态，可重新扫码');
       void queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] });
     },
     onError: () => toast.error('清除失败，请稍后再试'),
+  });
+
+  const [progress, setProgress] = useState('');
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const refresh = useMutation({
+    mutationFn: async () => {
+      const jobs = (rows ?? []).flatMap((row) => PLATFORMS.flatMap(({ key }) => {
+        const s = row[key];
+        return (s.detectedAt || s.status !== 'unknown' || s.remark) && !s.remark?.startsWith('已手动清除')
+          ? [{ accountId: row.accountId, platform: key }] : [];
+      }));
+      let busy = 0, failed = 0, mismatch = 0, pending = 0;
+      setNotes({});
+      for (const [i, job] of jobs.entries()) {
+        setProgress(`${i + 1}/${jobs.length}`);
+        const key = `${job.accountId}:${job.platform}`;
+        try {
+          const result = await api.refreshLogin(job);
+          if (result.status === 'busy' || result.inconclusive) {
+            if (result.status === 'busy') busy++; else failed++;
+            setNotes((prev) => ({ ...prev, [key]: result.remark }));
+          } else if (result.status === 'unknown') mismatch++;
+          else if (result.status === 'pending_qr') pending++;
+        } catch {
+          failed++;
+          setNotes((prev) => ({ ...prev, [key]: '检测请求失败，请稍后重试' }));
+        }
+      }
+      return jobs.length ? `共 ${jobs.length} 项：待扫码 ${pending}，未通过 ${mismatch}，跳过 ${busy}，检测失败 ${failed}` : '没有可检测的记录，请先扫码登录';
+    },
+    onSuccess: (message) => { toast.info(message, { duration: 8000 }); },
+    onSettled: () => {
+      setProgress('');
+      void queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] });
+    },
   });
 
   const toggle = (row: LoginMatrixItem, platform: 'douyin' | 'shipinhao', next: boolean) => {
@@ -131,10 +171,10 @@ const LoginStatusPage = () => {
         <div>
           <h1 className="text-2xl font-bold text-foreground">账号登录态</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            每个账号的抖音和视频号使用独立的浏览器配置，互不影响。打开开关会弹出浏览器，扫码成功后开关自动变为已登录。
+            打开开关扫码，平台昵称与账号档案一致后才显示已登录。刷新会逐个检测已有记录，不会清除登录数据。
           </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Badge variant="secondary" className="gap-1">
             <ShieldCheck className="h-3.5 w-3.5" />
             已登录 {readyCount}/{totalCount}
@@ -153,10 +193,11 @@ const LoginStatusPage = () => {
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => queryClient.invalidateQueries({ queryKey: ['publish-login-matrix'] })}
+            disabled={isLoading || refresh.isPending || clearMutation.isPending}
+            onClick={() => refresh.mutate()}
           >
-            <RefreshCw className="mr-1 h-4 w-4" />
-            刷新
+            <RefreshCw className={`mr-1 h-4 w-4 ${refresh.isPending ? 'animate-spin' : ''}`} />
+            <span aria-live="polite">{refresh.isPending ? `检测中… ${progress}` : '刷新'}</span>
           </Button>
         </div>
       </div>
@@ -183,7 +224,7 @@ const LoginStatusPage = () => {
                     <TableHead>客户</TableHead>
                     <TableHead>账号</TableHead>
                     {PLATFORMS.map((p) => (
-                      <TableHead key={p.key} className="w-[220px]">
+                      <TableHead key={p.key} className="w-[260px]">
                         {p.label}
                       </TableHead>
                     ))}
@@ -200,15 +241,21 @@ const LoginStatusPage = () => {
                       </TableCell>
                       {PLATFORMS.map((p) => {
                         const session = row[p.key];
+                        const note = notes[`${row.accountId}:${p.key}`];
                         const loggedIn = session.status === 'logged_in';
                         const pending =
                           loginMutation.isPending &&
                           loginMutation.variables?.accountId === row.accountId &&
                           loginMutation.variables?.platform === p.key;
+                        const openingDashboard =
+                          dashboardMutation.isPending &&
+                          dashboardMutation.variables?.accountId === row.accountId &&
+                          dashboardMutation.variables?.platform === p.key;
                         return (
                           <TableCell key={p.key}>
                             <div className="flex flex-wrap items-center gap-2">
                               <Switch
+                                disabled={refresh.isPending || pending || clearMutation.isPending}
                                 checked={loggedIn}
                                 onCheckedChange={(next) => toggle(row, p.key, next)}
                               />
@@ -220,15 +267,16 @@ const LoginStatusPage = () => {
                                 {pending
                                   ? '等待扫码…'
                                   : loggedIn
-                                    ? '已登录'
+                                     ? (note ? '上次已登录' : '已登录')
                                     : session.status === 'pending_qr'
                                       ? '待扫码'
-                                      : '未登录'}
+                                       : '未核验'}
                               </span>
+                              {note && <span className="w-full text-xs text-amber-600">{note}（保留上次状态）</span>}
                               {session.remark && !pending && (
                                 <span
                                   className={`w-full text-[11px] leading-snug ${
-                                    /不一致|不符/.test(session.remark)
+                                    /不一致|不符|不匹配|识别失败|档案/.test(session.remark)
                                       ? 'text-rose-400'
                                       : 'text-muted-foreground'
                                   }`}
@@ -239,51 +287,45 @@ const LoginStatusPage = () => {
                               {!loggedIn && !pending && (
                                 <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
                               )}
-                              {loggedIn && (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-7 px-2 text-xs text-[var(--primary)]"
-                                  disabled={
-                                    dashboardMutation.isPending &&
-                                    dashboardMutation.variables?.accountId === row.accountId &&
-                                    dashboardMutation.variables?.platform === p.key
-                                  }
-                                  onClick={() =>
-                                    dashboardMutation.mutate({
-                                      accountId: row.accountId,
-                                      platform: p.key,
-                                    })
-                                  }
-                                >
-                                  {dashboardMutation.isPending &&
-                                  dashboardMutation.variables?.accountId === row.accountId &&
-                                  dashboardMutation.variables?.platform === p.key ? (
-                                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                                  ) : (
-                                    <ExternalLink className="mr-1 h-3.5 w-3.5" />
-                                  )}
-                                  查看后台
-                                </Button>
-                              )}
-                              {loggedIn && (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  className="h-7 px-2 text-xs text-muted-foreground"
-                                  disabled={clearMutation.isPending}
-                                  onClick={async () => {
-                                    if (!(await showConfirm(`确定清除「${row.accountName}」的${p.label}登录状态吗？清除后需要重新扫码。`))) {
-                                    return;
-                                  }
-                                    clearMutation.mutate({
-                                      accountId: row.accountId,
-                                      platform: p.key,
-                                    });
-                                  }}
-                                >
-                                  重登
-                                </Button>
+                              {(loggedIn || (session.detectedAt && !session.remark?.startsWith('已手动清除'))) && (
+                                <>
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 px-2 text-xs"
+                                    disabled={openingDashboard || refresh.isPending || clearMutation.isPending}
+                                    onClick={() => {
+                                      dashboardMutation.mutate({
+                                        accountId: row.accountId,
+                                        platform: p.key,
+                                      });
+                                    }}
+                                  >
+                                    {openingDashboard ? (
+                                      <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                                    ) : (
+                                      <ExternalLink className="mr-1 h-3 w-3" />
+                                    )}
+                                    查看后台
+                                  </Button>
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 px-2 text-xs text-muted-foreground"
+                                    disabled={clearMutation.isPending || refresh.isPending || pending}
+                                    onClick={async () => {
+                                      if (!(await showConfirm(`将删除「${row.accountName}」的${p.label}本地登录数据，之后必须重新扫码。仅检查状态请取消并点“刷新”。确定清除吗？`))) {
+                                        return;
+                                      }
+                                      clearMutation.mutate({
+                                        accountId: row.accountId,
+                                        platform: p.key,
+                                      });
+                                    }}
+                                  >
+                                    清除登录数据
+                                  </Button>
+                                </>
                               )}
                             </div>
                           </TableCell>

@@ -53,7 +53,7 @@ export interface PersonaDetail {
   episodeCount: number;
   quoteCount: number;
   sourceCount: number;
-  boundAccounts: { id: string; accountName: string }[];
+  boundAccounts: { id: string; accountName: string; clientId?: string | null; isPrimary?: boolean }[];
 }
 
 export interface PersonaSource {
@@ -110,13 +110,16 @@ async function request<T>(fn: () => Promise<{ data: T }>, label: string): Promis
   }
 }
 
-export const listPersonas = () =>
-  request<{ items: PersonaSummary[] }>(() => axiosForBackend.get('/api/personas'), '获取人物列表失败');
+export const listPersonas = (clientId?: string) =>
+  request<{ items: PersonaSummary[] }>(
+    () => axiosForBackend.get('/api/personas', { params: clientId ? { clientId } : undefined }),
+    '获取人物列表失败',
+  );
 
 export const getPersona = (id: string) =>
   request<PersonaDetail>(() => axiosForBackend.get(`/api/personas/${id}`), '获取人物失败');
 
-export const createPersona = (body: { name: string; role?: string; clientId?: string }) =>
+export const createPersona = (body: { name: string; role?: string; clientId?: string; positioning?: string }) =>
   request<PersonaDetail>(() => axiosForBackend.post('/api/personas', body), '创建人物失败');
 
 export const updatePersona = (id: string, body: Record<string, unknown>) =>
@@ -167,9 +170,9 @@ export const generateAngles = (episodeId: string) =>
     '生成选题角度失败',
   );
 
-export const bindAccounts = (id: string, accountIds: string[]) =>
+export const bindAccounts = (id: string, accountIds: string[], primaryAccountId?: string | null) =>
   request<PersonaDetail>(
-    () => axiosForBackend.post(`/api/personas/${id}/bind-accounts`, { accountIds }),
+    () => axiosForBackend.post(`/api/personas/${id}/bind-accounts`, { accountIds, primaryAccountId }),
     '绑定账号失败',
   );
 
@@ -183,24 +186,32 @@ export interface PersonaSpeaker {
 export interface PersonaAudioResult {
   id: string;
   status: string;
-  provider: 'deepseek' | 'doubao';
+  provider: 'deepseek' | 'doubao' | 'openai' | 'gemini';
   charCount: number;
   speakers: PersonaSpeaker[];
   suggestedSpeaker: string;
   preview: string;
 }
 
+export async function personaAudioOptions(): Promise<string[]> {
+  return (await axiosForBackend.get('/api/personas/audio-options')).data;
+}
+
 export async function uploadPersonaAudio(
   personaId: string,
   file: File,
   title?: string,
+  destination?: string,
+  retry = false,
 ): Promise<PersonaAudioResult> {
   const form = new FormData();
   form.append('file', file);
   if (title) form.append('title', title);
+  if (destination) form.append('destination', destination);
+  if (retry) form.append('retry', 'yes');
   const res = await axiosForBackend.post(`/api/personas/${personaId}/audio`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
-    timeout: 15 * 60 * 1000,
+    timeout: 0,
   });
   return res.data as PersonaAudioResult;
 }

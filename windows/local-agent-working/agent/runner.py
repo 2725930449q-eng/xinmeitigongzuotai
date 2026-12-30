@@ -12,6 +12,8 @@ from pathlib import Path
 from publish import douyin, sph
 from agent import task_store
 from agent.cloud_client import CloudClient
+from agent.nickname import IdentityError, require_match
+from agent.browser_profile import ProfileBusyError, ensure_available
 
 
 # 当前正在执行的云端任务号；发布模块里的 print 会自动挂到这条任务上
@@ -111,15 +113,24 @@ def _report_cloud(task: dict, status: str, result: dict = None, failure_reason: 
     print(f"   ❌ 云端回写最终失败（{status}）: {last_error}；本地状态已写入，请人工核对云端")
 
 
+def _guest_profile(profile_dir, cloud_id, platform):
+    if not profile_dir or not cloud_id or platform not in ('douyin', 'sph'):
+        return False
+    base = Path(__file__).resolve().parents[1] / 'browser_profiles' / '_temp'
+    target = Path(profile_dir).resolve()
+    return (target.parent.parent == base and target.parent.name == cloud_id
+            and target.name == platform)
+
+
 def _cleanup_temp_profile(profile_dir: str) -> None:
     """临时发布结束后删除浏览器目录（登录态不保留）。"""
-    if not profile_dir or "_temp" not in profile_dir:
-        return
     import shutil
-    target = Path(profile_dir)
-    # 目录形如 browser_profiles/_temp/<taskId>/<platform>，连父级任务目录一起删
-    if target.parent.name != "_temp":
-        target = target.parent
+    try:
+        target = ensure_available(Path(profile_dir))
+    except Exception:
+        return  # 正在使用或无法确定时保留，不能误删活动目录。
+    if not target.is_dir() or target.parent != Path(profile_dir).parent:
+        return
     for attempt in range(5):
         try:
             shutil.rmtree(target, ignore_errors=False)
@@ -137,7 +148,7 @@ def execute_task(task: dict) -> dict:
     account_id = task.get("account_id") or None
     profile_dir = task.get("profile_dir") or None
     drill = bool(task.get("drill"))
-    is_guest = bool(profile_dir and "_temp" in str(profile_dir))
+    is_guest = not account_id and _guest_profile(profile_dir, task.get('cloud_id'), platform)
 
     guest_labels = {}
     last_poll = {"at": 0.0}
@@ -148,7 +159,9 @@ def execute_task(task: dict) -> dict:
         _report_cloud(task, "pending_qr")
 
     def on_login(label: str):
-        if label:
+        if not is_guest:
+            require_match(CloudClient(), account_id, label, platform)
+        else:
             guest_labels["label"] = label
             print(f"   扫码账号：{label}")
             _log(task, f"扫码账号：{label}")
@@ -198,8 +211,8 @@ def execute_task(task: dict) -> dict:
                 profile_dir=profile_dir,
                 login_timeout=600 if is_guest else 300,
                 on_qr_wait=on_qr_wait if is_guest else None,
-                on_login=on_login if is_guest else None,
-                should_abort=should_abort if is_guest else None,
+                on_login=on_login,
+                should_abort=should_abort,
             )
         elif platform == "sph":
             sph.run(
@@ -211,8 +224,8 @@ def execute_task(task: dict) -> dict:
                 profile_dir=profile_dir,
                 login_timeout=600 if is_guest else 300,
                 on_qr_wait=on_qr_wait if is_guest else None,
-                on_login=on_login if is_guest else None,
-                should_abort=should_abort if is_guest else None,
+                on_login=on_login,
+                should_abort=should_abort,
             )
         else:
             raise ValueError(f"未知平台: {platform}")
@@ -231,8 +244,9 @@ def execute_task(task: dict) -> dict:
     except Exception as e:
         err = f"{type(e).__name__}: {e}"
         traceback.print_exc()
-        waiting = _is_login_error(err)
-        transient = _is_transient_error(err)
+        blocking = isinstance(e, (IdentityError, ProfileBusyError))
+        waiting = not blocking and _is_login_error(err)
+        transient = not blocking and _is_transient_error(err)
         attempts = int(task.get("retry_count") or 0)
 
         # 临时性故障（浏览器被关、网络抖动、超时）自动重排队一次，

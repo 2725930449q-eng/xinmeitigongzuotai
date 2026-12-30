@@ -65,7 +65,6 @@ import {
   DrawerClose,
 } from '@client/src/components/ui/drawer';
 import * as topicsApi from '@client/src/api/topics';
-import * as contentPlansApi from '@client/src/api/content-plans';
 import { extractErrorMessage } from '@client/src/utils/error-message';
 import * as accountsApi from '@client/src/api/accounts';
 import * as clientsApi from '@client/src/api/clients';
@@ -74,13 +73,15 @@ import type {
   Topic,
   ContentFormat,
   WorkflowStatus,
-  ContentPlan,
   Account,
   Client,
+  TopicGenerateRequest,
+  TopicGenerateResponse,
 } from '@shared/api.interface';
 import {
   CONTENT_FORMAT_LABELS,
   WORKFLOW_STATUS_LABELS,
+  TOPIC_DISLIKE_REASONS,
 } from '@shared/api.interface';
 
 // ========== 颜色映射 ==========
@@ -124,12 +125,12 @@ const statusOptions: WorkflowStatus[] = [
 const TopicsPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const [searchParams, setSearchParams] = useSearchParams();
   const isLibraryPage = location.pathname === '/topics/library';
   const queryClient = useQueryClient();
 
-  // 筛选状态：与 URL 查询参数双向同步，进详情再返回时保持原样
-  const contentPlanId = searchParams.get('plan') ?? '';
+  // 筛选状态（与 URL 查询参数双向同步，刷新/从详情返回都保留筛选）
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const accountId = searchParams.get('account') ?? '';
   const contentFormat = searchParams.get('format') ?? '';
   const status = searchParams.get('status') ?? '';
@@ -152,7 +153,6 @@ const TopicsPage: React.FC = () => {
   const [drawerEditMode, setDrawerEditMode] = useState(false);
 
   // 表单状态
-  const [formContentPlanId, setFormContentPlanId] = useState('');
   const [formAccountId, setFormAccountId] = useState('');
   const [formTitle, setFormTitle] = useState('');
   const [formFormat, setFormFormat] = useState<ContentFormat>('video_on_camera');
@@ -161,29 +161,25 @@ const TopicsPage: React.FC = () => {
   const [formStatus, setFormStatus] = useState<WorkflowStatus>('pending');
 
   // 生成弹窗状态
-  const [genContentPlanId, setGenContentPlanId] = useState('');
   const [genClientId, setGenClientId] = useState('');
   const [genAccountId, setGenAccountId] = useState('');
   const [genCount, setGenCount] = useState(50);
-  const [genTopicDirection, setGenTopicDirection] = useState('客户实用内容与行业老板视角组合');
+  const [genTopicDirection, setGenTopicDirection] = useState('');
   const [selectedTopicIds, setSelectedTopicIds] = useState<string[]>([]);
+  const [dislikeDialogOpen, setDislikeDialogOpen] = useState(false);
+  const [dislikeReasons, setDislikeReasons] = useState<string[]>([]);
+  const [dislikeNote, setDislikeNote] = useState('');
 
   // 查询
   const { data: topicsData, isLoading: topicsLoading } = useQuery({
-    queryKey: ['topics', { contentPlanId, accountId, status: isLibraryPage ? status || 'approved' : status || 'pending', keyword }],
+    queryKey: ['topics', { accountId, status: isLibraryPage ? status || 'approved' : status || 'pending', keyword }],
     queryFn: () =>
       topicsApi.getList({
-        contentPlanId: contentPlanId || undefined,
         accountId: accountId || undefined,
         status: (isLibraryPage ? status || 'approved' : status || 'pending') || undefined,
         keyword: keyword || undefined,
         pageSize: 100,
       }),
-  });
-
-  const { data: contentPlansData } = useQuery({
-    queryKey: ['content-plans'],
-    queryFn: () => contentPlansApi.getList({ pageSize: 100 }),
   });
 
   const { data: accountsData } = useQuery({
@@ -195,45 +191,36 @@ const TopicsPage: React.FC = () => {
     queryFn: () => clientsApi.getList({ pageSize: 100 }),
   });
 
-  const contentPlans: ContentPlan[] = contentPlansData?.items ?? [];
   const accounts: Account[] = accountsData?.items ?? [];
   const clients: Client[] = clientsData?.items ?? [];
   const generationAccounts = genClientId ? accounts.filter((account) => account.clientId === genClientId) : accounts;
-  const generationPlans = contentPlans.filter((plan) => !genAccountId || plan.accountId === genAccountId);
+  const selectedGenAccount = useMemo(
+    () => accounts.find((acc) => acc.id === genAccountId),
+    [accounts, genAccountId],
+  );
   const allTopics: Topic[] = topicsData?.items ?? [];
 
-  // 顶部筛选：账号变化时同步过滤可选规划，并校验已选规划是否仍属于该账号
-  const filterPlans = accountId
-    ? contentPlans.filter((plan: ContentPlan) => plan.accountId === accountId)
-    : contentPlans;
-  const updateFilter = (
-    key: 'plan' | 'account' | 'format' | 'status' | 'keyword',
-    value: string,
-  ) => {
-    const next = new URLSearchParams(searchParams);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key === 'account') {
-      const planId = next.get('plan');
-      if (planId) {
-        const plan = contentPlans.find((p: ContentPlan) => p.id === planId);
-        if (!plan || (value && plan.accountId !== value)) next.delete('plan');
-      }
-    }
-    if (key === 'plan' && value) {
-      const plan = contentPlans.find((p: ContentPlan) => p.id === value);
-      const currentAccount = next.get('account');
-      if (plan?.accountId && currentAccount && plan.accountId !== currentAccount) {
-        next.delete('account');
-      }
-    }
-    setSearchParams(next, { replace: true });
+  // 筛选写回 URL：replace 保证翻页/切筛选不污染浏览器历史
+  const updateFilterParams = (updates: Record<string, string>) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(updates).forEach(([key, value]) => {
+          if (value) {
+            next.set(key, value);
+          } else {
+            next.delete(key);
+          }
+        });
+        return next;
+      },
+      { replace: true },
+    );
   };
-  const setContentPlanId = (value: string) => updateFilter('plan', value);
-  const setAccountId = (value: string) => updateFilter('account', value);
-  const setContentFormat = (value: string) => updateFilter('format', value);
-  const setStatus = (value: string) => updateFilter('status', value);
-  const setKeyword = (value: string) => updateFilter('keyword', value);
+
+  const handleAccountChange = (value: string) => {
+    updateFilterParams({ account: value });
+  };
 
   // 客户端过滤：内容形式（API 不支持该筛选参数）
   const topics: Topic[] = useMemo(() => {
@@ -241,23 +228,28 @@ const TopicsPage: React.FC = () => {
     return allTopics.filter((t: Topic) => t.contentFormat === contentFormat);
   }, [allTopics, contentFormat]);
 
-  // 根据选中的规划获取默认配额
-  const selectedPlan = useMemo(
-    () => contentPlans.find((p: ContentPlan) => p.id === genContentPlanId),
-    [contentPlans, genContentPlanId],
-  );
-
   // Mutations
   const generateMutation = useMutation({
-    mutationFn: (data: { contentPlanId: string; count: number; topicDirection?: string }) =>
+    mutationFn: (data: TopicGenerateRequest) =>
       topicsApi.generate(data),
-    onSuccess: () => {
-      toast.success('选题生成成功');
+    onSuccess: (data: TopicGenerateResponse) => {
+      const actual = typeof data.count === 'number' ? data.count : (data.topics?.length ?? 0);
+      const requested = typeof data.requestedCount === 'number' ? data.requestedCount : genCount;
+      if (actual < requested) {
+        toast.warning(
+          `已生成 ${actual} 条有效选题（目标 ${requested} 条，重复过滤 ${data.duplicatesFiltered ?? 0} 条${data.qualityFiltered ? `，质量过滤 ${data.qualityFiltered} 条` : ''}）。已保留全部有效内容，未凑数；可调整补充要求后再次生成。`,
+          { duration: 8000 },
+        );
+      } else if (Array.isArray(data.warnings) && data.warnings.length > 0) {
+        toast.warning(`已生成 ${actual} 条选题，但${data.warnings[0]}`, { duration: 8000 });
+      } else {
+        toast.success(`选题生成成功，共 ${actual} 条`);
+      }
       setGenerateDialogOpen(false);
       queryClient.invalidateQueries({ queryKey: ['topics'] });
     },
-    onError: () => {
-      toast.error('选题生成失败');
+    onError: (err: unknown) => {
+      toast.error(extractErrorMessage(err, '选题生成失败'));
     },
     retry: false,
   });
@@ -283,7 +275,7 @@ const TopicsPage: React.FC = () => {
   const bulkDeleteMutation = useMutation({
     mutationFn: (ids: string[]) => topicsApi.bulkRemove(ids),
     onSuccess: (data) => {
-      toast.success(`已永久删除 ${data.deleted} 条选题`);
+      toast.success(`已删除 ${data.deleted} 条候选选题（仅移出当前候选，不产生负面偏好）`);
       setSelectedTopicIds([]);
       queryClient.invalidateQueries({ queryKey: ['topics'] });
     },
@@ -299,6 +291,22 @@ const TopicsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['topics'] });
     },
     onError: (error: unknown) => toast.error(extractErrorMessage(error, '批量保留失败')),
+    retry: false,
+  });
+
+  const bulkDislikeMutation = useMutation({
+    mutationFn: (payload: { ids: string[]; reasons: string[]; customNote: string }) =>
+      topicsApi.bulkDislike(payload.ids, payload.reasons, payload.customNote),
+    onSuccess: (data) => {
+      toast.success(`已将 ${data.disliked} 条选题标记为不喜欢并移出候选`);
+      setSelectedTopicIds([]);
+      setDislikeDialogOpen(false);
+      setDislikeReasons([]);
+      setDislikeNote('');
+      queryClient.invalidateQueries({ queryKey: ['topics'] });
+      queryClient.invalidateQueries({ queryKey: ['topic-dislikes'] });
+    },
+    onError: (error: unknown) => toast.error(extractErrorMessage(error, '批量不喜欢失败')),
     retry: false,
   });
 
@@ -347,7 +355,6 @@ const TopicsPage: React.FC = () => {
   });
 
   const resetForm = () => {
-    setFormContentPlanId('');
     setFormAccountId('');
     setFormTitle('');
     setFormFormat('video_on_camera');
@@ -364,7 +371,6 @@ const TopicsPage: React.FC = () => {
 
   const openEditDialog = (topic: Topic) => {
     setEditingTopic(topic);
-    setFormContentPlanId(topic.contentPlanId);
     setFormAccountId(topic.accountId);
     setFormTitle(topic.title);
     setFormFormat(topic.contentFormat);
@@ -382,13 +388,8 @@ const TopicsPage: React.FC = () => {
     setDrawerOpen(true);
   };
 
-  const closeDrawer = () => {
-    setDrawerOpen(false);
-  };
-
   const enterDrawerEditMode = () => {
     if (!selectedTopic) return;
-    setFormContentPlanId(selectedTopic.contentPlanId);
     setFormAccountId(selectedTopic.accountId);
     setFormTitle(selectedTopic.title);
     setFormFormat(selectedTopic.contentFormat);
@@ -404,8 +405,8 @@ const TopicsPage: React.FC = () => {
 
   const handleDrawerSubmit = () => {
     if (!selectedTopic) return;
-    if (!formContentPlanId) {
-      toast.error('请选择所属规划');
+    if (!formAccountId) {
+      toast.error('请选择所属账号');
       return;
     }
     if (!formTitle.trim()) {
@@ -414,7 +415,7 @@ const TopicsPage: React.FC = () => {
     }
 
     const payload: topicsApi.TopicCreateRequest = {
-      contentPlanId: formContentPlanId,
+      accountId: formAccountId,
       title: formTitle.trim(),
       contentFormat: formFormat,
       coreHook: formCoreHook,
@@ -429,7 +430,6 @@ const TopicsPage: React.FC = () => {
       {
         onSuccess: () => {
           setDrawerEditMode(false);
-          // 刷新选中的 topic 数据
           queryClient
             .fetchQuery({
               queryKey: ['topic', selectedTopic.id],
@@ -446,11 +446,6 @@ const TopicsPage: React.FC = () => {
     );
   };
 
-  const getContentPlanName = (planId: string): string => {
-    const plan = contentPlans.find((p: ContentPlan) => p.id === planId);
-    return plan ? plan.stageName : planId;
-  };
-
   const formatDateTime = (isoString: string): string => {
     if (!isoString) return '-';
     return new Date(isoString).toLocaleString('zh-CN', {
@@ -463,8 +458,8 @@ const TopicsPage: React.FC = () => {
   };
 
   const handleSubmit = () => {
-    if (!formContentPlanId) {
-      toast.error('请选择所属规划');
+    if (!formAccountId) {
+      toast.error('请选择所属账号');
       return;
     }
     if (!formTitle.trim()) {
@@ -473,7 +468,7 @@ const TopicsPage: React.FC = () => {
     }
 
     const payload: topicsApi.TopicCreateRequest = {
-      contentPlanId: formContentPlanId,
+      accountId: formAccountId,
       title: formTitle.trim(),
       contentFormat: formFormat,
       coreHook: formCoreHook,
@@ -491,15 +486,19 @@ const TopicsPage: React.FC = () => {
   };
 
   const handleGenerate = () => {
-    if (!genContentPlanId) {
-      toast.error('请选择内容规划');
+    if (!genAccountId) {
+      toast.error('请选择账号');
       return;
     }
     if (genCount < 1 || genCount > 200) {
       toast.error('生成数量应为 1-200 条');
       return;
     }
-    generateMutation.mutate({ contentPlanId: genContentPlanId, count: genCount, topicDirection: genTopicDirection.trim() || undefined });
+    generateMutation.mutate({
+      accountId: genAccountId,
+      count: genCount,
+      topicDirection: genTopicDirection.trim() || undefined,
+    });
   };
 
   const toggleTopicSelection = (id: string, checked: boolean) => {
@@ -526,6 +525,25 @@ const TopicsPage: React.FC = () => {
     bulkDeleteMutation.mutate(selectedTopicIds);
   };
 
+  const openDislikeDialog = () => {
+    if (selectedTopicIds.length === 0) {
+      toast.error('请先勾选不喜欢的候选选题');
+      return;
+    }
+    setDislikeReasons([]);
+    setDislikeNote('');
+    setDislikeDialogOpen(true);
+  };
+
+  const confirmDislike = () => {
+    if (selectedTopicIds.length === 0) return;
+    bulkDislikeMutation.mutate({
+      ids: selectedTopicIds,
+      reasons: dislikeReasons,
+      customNote: dislikeNote.trim(),
+    });
+  };
+
   const openDeleteDialog = (id: string) => {
     setDeletingTopicId(id);
     setDeleteDialogOpen(true);
@@ -540,20 +558,10 @@ const TopicsPage: React.FC = () => {
   const handleGenerationClientChange = (id: string) => {
     setGenClientId(id);
     setGenAccountId('');
-    setGenContentPlanId('');
   };
 
   const handleGenerationAccountChange = (id: string) => {
     setGenAccountId(id);
-    setGenContentPlanId('');
-  };
-
-  const handleContentPlanChange = (id: string) => {
-    setGenContentPlanId(id);
-    const plan = contentPlans.find((p: ContentPlan) => p.id === id);
-    if (plan) {
-      setGenCount(Math.max(1, Math.min(200, plan.contentQuota || 50)));
-    }
   };
 
   return (
@@ -572,32 +580,12 @@ const TopicsPage: React.FC = () => {
       <Card>
         <CardContent className="p-4 flex flex-wrap items-center gap-3">
           <div className="flex flex-wrap items-center gap-3 flex-1">
-            {/* 内容规划筛选 */}
-            <div className="flex items-center gap-2">
-              <Label className="text-xs text-muted-foreground whitespace-nowrap">
-                内容规划
-              </Label>
-              <Select value={contentPlanId} onValueChange={setContentPlanId}>
-                <SelectTrigger size="sm" className="w-44">
-                  <SelectValue placeholder="全部规划" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="">全部规划</SelectItem>
-                  {filterPlans.map((plan: ContentPlan) => (
-                    <SelectItem key={plan.id} value={plan.id}>
-                      {plan.stageName} ({plan.accountName})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
             {/* 账号筛选 */}
             <div className="flex items-center gap-2">
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 账号
               </Label>
-              <Select value={accountId} onValueChange={setAccountId}>
+              <Select value={accountId} onValueChange={handleAccountChange}>
                 <SelectTrigger size="sm" className="w-36">
                   <SelectValue placeholder="全部账号" />
                 </SelectTrigger>
@@ -617,7 +605,7 @@ const TopicsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 内容形式
               </Label>
-              <Select value={contentFormat} onValueChange={setContentFormat}>
+              <Select value={contentFormat} onValueChange={(value: string) => updateFilterParams({ format: value })}>
                 <SelectTrigger size="sm" className="w-32">
                   <SelectValue placeholder="全部形式" />
                 </SelectTrigger>
@@ -637,7 +625,7 @@ const TopicsPage: React.FC = () => {
               <Label className="text-xs text-muted-foreground whitespace-nowrap">
                 状态
               </Label>
-              <Select value={status} onValueChange={setStatus}>
+              <Select value={status} onValueChange={(value: string) => updateFilterParams({ status: value })}>
                 <SelectTrigger size="sm" className="w-28">
                   <SelectValue placeholder="全部状态" />
                 </SelectTrigger>
@@ -659,7 +647,7 @@ const TopicsPage: React.FC = () => {
                 placeholder="搜索选题标题..."
                 value={keyword}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setKeyword(e.target.value)
+                  updateFilterParams({ keyword: e.target.value })
                 }
                 className="pl-9 h-9"
               />
@@ -675,104 +663,140 @@ const TopicsPage: React.FC = () => {
                    {isLibraryPage ? '批量 AI 生成脚本' : '批量 AI 生成选题'}
                 </Button>
               </DialogTrigger>
-              <DialogContent className="max-w-md">
+              <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle className="flex items-center gap-2">
                     <Sparkles size={20} className="text-accent" />
                     {isLibraryPage ? '批量 AI 生成脚本' : '批量 AI 生成选题'}
                   </DialogTitle>
                   <DialogDescription>
-                    基于完整内容规划、账号资料和客户资料智能创作选题
+                    自动读取账号档案（定位、人群、内容创作策略）、客户资料、双层合规红线与历史偏好记忆
                   </DialogDescription>
                 </DialogHeader>
-                <div className="space-y-4 py-4">
+                <div className="space-y-4 py-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-2">
+                      <Label>选择客户项目</Label>
+                      <Select value={genClientId || '__all__'} onValueChange={(v) => handleGenerationClientChange(v === '__all__' ? '' : v)}>
+                        <SelectTrigger><SelectValue placeholder="全部客户" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__all__">全部客户</SelectItem>
+                          {clients.map((client) => <SelectItem key={client.id} value={client.id}>{client.clientName}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label>选择账号 *</Label>
+                      <Select value={genAccountId} onValueChange={handleGenerationAccountChange}>
+                        <SelectTrigger><SelectValue placeholder="请选择账号" /></SelectTrigger>
+                        <SelectContent>
+                          {generationAccounts.map((account) => <SelectItem key={account.id} value={account.id}>{account.accountName}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  {selectedGenAccount && (
+                    <details className="rounded-lg border border-slate-300 bg-slate-50/80 p-3 text-xs" open>
+                      <summary className="cursor-pointer font-medium text-slate-800 flex items-center justify-between">
+                        <span>当前创作依据（定位 / 人群 / 主力栏目 / 转化）</span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2 text-xs"
+                          onClick={() => {
+                            setGenerateDialogOpen(false);
+                            navigate(`/accounts/${selectedGenAccount.id}?tab=strategy`);
+                          }}
+                        >
+                          去设置策略
+                        </Button>
+                      </summary>
+                      <div className="mt-2 space-y-1 text-slate-700">
+                        <div>账号定位：{selectedGenAccount.accountPositioning || '未填写'}</div>
+                        <div>目标人群：{selectedGenAccount.targetAudience || '未填写'}</div>
+                        <div>主力栏目：{selectedGenAccount.operationStrategy?.pillarMix || '未填写'}</div>
+                        <div>商业转化引导：{selectedGenAccount.conversionGuide || '未填写'}</div>
+                        <div className="text-muted-foreground">创作仅依据账号档案与客户资料；发布频率与发布时间不进入创作提示词。</div>
+                      </div>
+                    </details>
+                  )}
+
                   <div className="space-y-2">
-                    <Label>选择客户</Label>
-                     <Select value={genClientId} onValueChange={handleGenerationClientChange}>
-                       <SelectTrigger><SelectValue placeholder="全部客户" /></SelectTrigger>
-                       <SelectContent>{clients.map((client) => <SelectItem key={client.id} value={client.id}>{client.clientName}</SelectItem>)}</SelectContent>
-                     </Select>
-                   </div>
-                   <div className="space-y-2">
-                     <Label>选择账号</Label>
-                     <Select value={genAccountId} onValueChange={handleGenerationAccountChange}>
-                       <SelectTrigger><SelectValue placeholder="全部账号" /></SelectTrigger>
-                       <SelectContent>{generationAccounts.map((account) => <SelectItem key={account.id} value={account.id}>{account.accountName}</SelectItem>)}</SelectContent>
-                     </Select>
-                   </div>
-                   <div className="space-y-2">
-                     <Label>选择内容规划</Label>
-                    <Select
-                      value={genContentPlanId}
-                      onValueChange={handleContentPlanChange}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="选择内容规划" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {generationPlans.map((plan: ContentPlan) => (
-                          <SelectItem key={plan.id} value={plan.id}>
-                            {plan.stageName} — {plan.accountName}（配额 {plan.contentQuota}）
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <Label>本次创作补充要求（选填）</Label>
+                    <Textarea
+                      value={genTopicDirection}
+                      onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setGenTopicDirection(e.target.value)}
+                      placeholder="默认留空：将按账号档案与资料创作；如有临时要求可在此填写，仅影响本批次"
+                      rows={2}
+                    />
                   </div>
                   <div className="space-y-2">
-                    <Label>本批次选题方向</Label>
-                     <Input
-                       value={genTopicDirection}
-                       onChange={(e: React.ChangeEvent<HTMLInputElement>) => setGenTopicDirection(e.target.value)}
-                       placeholder="例如：老板视角的行业趋势、商业模式与招商加盟"
-                     />
-                     <p className="text-xs text-muted-foreground">可围绕行业趋势、老板决策、未来走向、招商加盟或客户实用内容生成。</p>
-                   </div>
-                   <div className="space-y-2">
-                     <Label>生成数量</Label>
+                    <Label>生成数量</Label>
                     <Input
                       type="number"
                       min={1} max={200}
                       value={genCount}
-                      onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                        setGenCount(Number(e.target.value))
-                      }
+                      onChange={(e: React.ChangeEvent<HTMLInputElement>) => setGenCount(Number(e.target.value))}
                     />
-                    {selectedPlan && (
-                      <p className="text-xs text-muted-foreground">
-                        规划建议总量：{selectedPlan.contentQuota} 条（仅供节奏参考；建议一次生成 50-100 条，可按需生成 1-200 条并多批追加）
-                      </p>
-                    )}
+                    <p className="text-xs text-muted-foreground">默认 50 条（候选选题数量，不代表发布排期次数）</p>
                   </div>
                 </div>
                 <DialogFooter>
-                  <Button
-                    variant="outline"
-                    onClick={() => setGenerateDialogOpen(false)}
-                  >
-                    取消
+                  <Button variant="outline" onClick={() => setGenerateDialogOpen(false)}>取消</Button>
+                  <Button onClick={handleGenerate} disabled={generateMutation.isPending || !genAccountId}>
+                    {generateMutation.isPending ? (<><Loader2 size={16} className="animate-spin" />生成中...</>) : (<><Sparkles size={16} />开始生成</>)}
                   </Button>
-                  <Button
-                    onClick={handleGenerate}
-                    disabled={generateMutation.isPending || !genContentPlanId}
-                  >
-                    {generateMutation.isPending ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        生成中...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles size={16} />
-                        开始生成
-                      </>
-                    )}
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
+            <Dialog open={dislikeDialogOpen} onOpenChange={setDislikeDialogOpen}>
+              <DialogContent className="max-w-md">
+                <DialogHeader>
+                  <DialogTitle>批量不喜欢（{selectedTopicIds.length} 条）</DialogTitle>
+                  <DialogDescription>
+                    不喜欢会移出候选并保存负面样本与标题文字去重记录；原因可不选直接确认，系统不会推断未填写的主题禁令。
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="space-y-3 py-2">
+                  <div className="space-y-2">
+                    <Label>不喜欢原因（可多选，可不选）</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {TOPIC_DISLIKE_REASONS.map((reason) => {
+                        const checked = dislikeReasons.includes(reason);
+                        return (
+                          <label key={reason} className="flex items-center gap-2 text-sm">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                setDislikeReasons((prev) => e.target.checked ? [...new Set([...prev, reason])] : prev.filter((r) => r !== reason));
+                              }}
+                            />
+                            {reason}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>其他补充说明（选填）</Label>
+                    <Textarea value={dislikeNote} onChange={(e) => setDislikeNote(e.target.value)} placeholder="可补充具体问题，仅用于改善角度与表达" rows={2} />
+                  </div>
+                </div>
+                <DialogFooter>
+                  <Button variant="outline" onClick={() => setDislikeDialogOpen(false)}>取消</Button>
+                  <Button onClick={confirmDislike} disabled={bulkDislikeMutation.isPending}>
+                    {bulkDislikeMutation.isPending ? '处理中...' : '确认不喜欢'}
                   </Button>
                 </DialogFooter>
               </DialogContent>
             </Dialog>
 
             <Dialog open={scriptGenerateDialogOpen} onOpenChange={setScriptGenerateDialogOpen}>
-               <DialogContent className="max-w-md"><DialogHeader><DialogTitle>批量 AI 生成脚本</DialogTitle><DialogDescription>已选择 {selectedTopicIds.length} 个选题，将使用同一套脚本要求提交后台创作。</DialogDescription></DialogHeader><div className="space-y-4 py-4"><div className="space-y-2"><Label>呈现类型</Label><Select value={scriptGenerateType} onValueChange={(value) => setScriptGenerateType(value as ContentFormat)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{Object.entries(CONTENT_FORMAT_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label>思考角度</Label><Input value={scriptGenerateAngle} onChange={(event) => setScriptGenerateAngle(event.target.value)} placeholder="例如：老板视角、行业趋势、招商加盟" /></div><div className="space-y-2"><Label>口播时长（秒）</Label><Input type="number" min={15} max={600} value={scriptGenerateDuration} onChange={(event) => setScriptGenerateDuration(event.target.value)} /></div></div><DialogFooter><Button variant="outline" onClick={() => setScriptGenerateDialogOpen(false)}>取消</Button><Button disabled={selectedTopicIds.length === 0 || batchScriptMutation.isPending} onClick={() => batchScriptMutation.mutate()}>{batchScriptMutation.isPending ? '后台提交中…' : '开始创作'}</Button></DialogFooter></DialogContent></Dialog>
+               <DialogContent className="max-w-md"><DialogHeader><DialogTitle>批量 AI 生成脚本</DialogTitle><DialogDescription>已选择 {selectedTopicIds.length} 个选题，将使用同一套脚本要求提交后台创作。</DialogDescription></DialogHeader><div className="space-y-4 py-4"><div className="space-y-2"><Label>呈现类型</Label><Select value={scriptGenerateType} onValueChange={(value) => setScriptGenerateType(value as ContentFormat)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{Object.entries(CONTENT_FORMAT_LABELS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent></Select></div><div className="space-y-2"><Label>思考角度</Label><Input value={scriptGenerateAngle} onChange={(event) => setScriptGenerateAngle(event.target.value)} placeholder="选填：例如特定的切入角度或表达要求" /></div><div className="space-y-2"><Label>口播时长（秒）</Label><Input type="number" min={15} max={600} value={scriptGenerateDuration} onChange={(event) => setScriptGenerateDuration(event.target.value)} /></div></div><DialogFooter><Button variant="outline" onClick={() => setScriptGenerateDialogOpen(false)}>取消</Button><Button disabled={selectedTopicIds.length === 0 || batchScriptMutation.isPending} onClick={() => batchScriptMutation.mutate()}>{batchScriptMutation.isPending ? '后台提交中…' : '开始创作'}</Button></DialogFooter></DialogContent></Dialog>
 
              <Dialog open={editDialogOpen} onOpenChange={setEditDialogOpen}>
               <DialogTrigger asChild>
@@ -792,25 +816,7 @@ const TopicsPage: React.FC = () => {
                 </DialogHeader>
                 <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
                   <div className="space-y-2">
-                    <Label>所属规划 *</Label>
-                    <Select
-                      value={formContentPlanId}
-                      onValueChange={setFormContentPlanId}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue placeholder="选择内容规划" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {generationPlans.map((plan: ContentPlan) => (
-                          <SelectItem key={plan.id} value={plan.id}>
-                            {plan.stageName} — {plan.accountName}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label>所属账号</Label>
+                    <Label>所属账号 *</Label>
                     <Select
                       value={formAccountId}
                       onValueChange={setFormAccountId}
@@ -941,8 +947,11 @@ const TopicsPage: React.FC = () => {
             <Button size="sm" variant="outline" onClick={bulkKeep} disabled={bulkKeepMutation.isPending || bulkDeleteMutation.isPending || selectedTopicIds.length === 0}>
               <CheckSquare size={14} /> 批量导入选题库
             </Button>
+            <Button size="sm" variant="outline" onClick={openDislikeDialog} disabled={bulkDislikeMutation.isPending || bulkKeepMutation.isPending || bulkDeleteMutation.isPending || selectedTopicIds.length === 0}>
+              <X size={14} /> 批量不喜欢
+            </Button>
             <Button size="sm" variant="outline" className="text-destructive" onClick={bulkDelete} disabled={bulkDeleteMutation.isPending || bulkKeepMutation.isPending || selectedTopicIds.length === 0}>
-              <Trash2 size={14} /> 批量删除
+              <Trash2 size={14} /> 删除
             </Button>
           </CardContent>
         </Card>
@@ -1120,14 +1129,6 @@ const TopicsPage: React.FC = () => {
                   <div className="space-y-3">
                     <div className="grid grid-cols-[90px_1fr] gap-2 items-start">
                       <span className="text-xs text-muted-foreground pt-0.5">
-                        所属规划
-                      </span>
-                      <span className="text-sm text-foreground">
-                        {getContentPlanName(selectedTopic.contentPlanId)}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-[90px_1fr] gap-2 items-start">
-                      <span className="text-xs text-muted-foreground pt-0.5">
                         所属账号
                       </span>
                       <span className="text-sm text-foreground">
@@ -1222,25 +1223,7 @@ const TopicsPage: React.FC = () => {
 
               <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
                 <div className="space-y-2">
-                  <Label>所属规划 *</Label>
-                  <Select
-                    value={formContentPlanId}
-                    onValueChange={setFormContentPlanId}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue placeholder="选择内容规划" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {generationPlans.map((plan: ContentPlan) => (
-                        <SelectItem key={plan.id} value={plan.id}>
-                          {plan.stageName} — {plan.accountName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label>所属账号</Label>
+                  <Label>所属账号 *</Label>
                   <Select
                     value={formAccountId}
                     onValueChange={setFormAccountId}

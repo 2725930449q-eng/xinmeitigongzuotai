@@ -3,13 +3,20 @@ import { validateClientKbSummary } from '@shared/client-materials';
 type Shape = string | { [key: string]: Shape } | [Shape];
 const contracts: Record<string, { task: string; shape: Shape }> = {
   new_media_plan_to_json_1: {
-    task: '从运营方案或内容规划正文提取已有信息。不要新增阶段或虚构指标。缺失字符串填空字符串，缺失数组填空数组，缺失数量填0。',
+    task: '从新版10项新媒体运营方案正文提取已有信息（账号定位、客户与业务、目标客群与受众、信任背书、发布平台与平台适配、目标与指标、内容策略、竞争与趋势、转化承接路径、出镜与配合边界）。不要提取或编造合规禁忌与“账号底子与预期分工”；不要输出阶段规划、执行链路、指标基线或复盘周期；不得编造缺少事实依据的涨粉、播放、获客、转化等具体数字，缺失内容填空字符串。summary可概括核心定位一句话。',
     shape: {
-      summary: 'string', goalBreakdown: { goal: 'string', period: 'string', kpi: 'string' },
-      audiencePlatform: { wechatStrategy: 'string', douyinStrategy: 'string' },
-      contentSystem: { topicDirections: 'string', contentFormats: 'string', contentMix: 'string', publishRhythm: 'string' },
-      stages: [{ name: 'string', duration: 'string', focus: 'string', contentCount: 'number', kpi: 'string' }],
-      executionReview: { executionChain: 'string', metricBaseline: 'string', reviewCycle: 'string' },
+      summary: 'string',
+      goalBreakdown: { goal: 'string', period: 'string', kpi: 'string' },
+      audiencePlatform: { wechatStrategy: 'string', douyinStrategy: 'string', targetAudience: 'string', platformAdaptation: 'string' },
+      contentSystem: { topicDirections: 'string', contentFormats: 'string', contentMix: 'string', publishRhythm: 'string', contentStrategy: 'string' },
+      executionReview: {
+        accountPositioning: 'string',
+        clientBusiness: 'string',
+        trustEndorsement: 'string',
+        competitionTrend: 'string',
+        conversionPath: 'string',
+        appearanceBoundary: 'string',
+      },
     },
   },
   client_materials_organizer_1: {
@@ -21,7 +28,7 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
     shape: { overview: 'string', business: 'string', targets: 'string', keyInfo: 'string', todoList: [{ item: 'string', priority: 'string' }] },
   },
   new_media_topic_generator_1: {
-    task: '你是新媒体选题策划。根据account_profile和operation_plan生成topic_count条候选选题，不是提取原文。选题可以提出创意，但不得编造客户事实、业绩、用户评价或实时热点。每条包含标题、内容方向、核心看点、推荐形式。recommendedFormat使用video_on_camera、image_carousel、material_montage、live_snippet、short_drama、knowledge_sharing之一。',
+    task: '你是新媒体选题策划。根据account_profile和operation_plan生成topic_count条候选选题，不是提取原文。选题可以提出创意，但不得编造客户事实、业绩、用户评价或实时热点。每条包含标题、内容方向、核心看点、推荐形式。recommendedFormat使用video_on_camera、image_carousel、material_montage、live_snippet、short_drama、knowledge_sharing之一。禁用宏观黑话（赋能/抓手/闭环/底层逻辑/赛道/破圈/风口/红利/方法论/matrix 等）、禁止三段式形容词标题和同质化营销情绪词（绝绝子/破防/震惊）；标题与 coreHook 必须落到具体数字、动作、反常识、冲突或决策问题。',
     shape: { topics: [{ title: 'string', contentDirection: 'string', coreHook: 'string', recommendedFormat: 'string' }] },
   },
   content_review_analysis_1: {
@@ -73,6 +80,26 @@ const contracts: Record<string, { task: string; shape: Shape }> = {
   persona_topic_angles_1: {
     task: '根据一条人物事件，生成 5 个适合做短视频的选题角度。必须从这个事件本身长出来，不要泛泛讲道理；角度之间要有明显差异。每个角度给出标题（不超过 22 字）、开场钩子（一句口语，能直接念）、切入角度（一句话说明怎么讲）。不得编造事件中没有的事实、数字或结果。',
     shape: { angles: [{ title: 'string', hook: 'string', angle: 'string' }] },
+  },
+  account_memory_extractor_1: {
+    task: '你是账号改稿偏好提炼助手。输入是 AI 初稿（ai_draft）与运营审核终稿（final_draft），只做 Diff 规律提炼：找出运营在改稿中反复体现、可复用于后续同类内容的表达偏好、禁用内容或阶段策略，输出 memories 数组（最多 3 条，可以为空数组）。每条包含 category（只允许 preference / taboo / strategy）、content（不超过 60 字，必须是可复用的规则而不是单篇内容细节）、reason（不超过 40 字，说明从哪些修改判断）。如果只是改正错别字、只改数字或业务专名、或只是单篇内容的一次性调整，必须返回空数组。严禁编造，严禁记录具体客户隐私或单篇一次性细节。',
+    shape: { memories: [{ category: 'string', content: 'string', reason: 'string' }] },
+  },
+  knowledge_learning_distiller_1: {
+    task: '你是新媒体运营知识学习助手。输入是一份学习资料的提取原文（含页码、时间点等来源定位块）以及资料元信息（标题、来源性质、发布日期、发布者）。你的任务是把资料整理成可应用的方法与知识点，供后续选题、脚本创作检索调用。\n要求：\n1. 只依据原文，不编造原文没有的数据、案例或结论；无法从原文确认的内容不要写。\n2. summary 用 80-200 字概括这份资料的核心内容与适用价值。\n3. categories 为自动分类（1-5 个），每个分类有 name（不超过 12 字）与 description（一句话说明）。\n4. items 为可应用的方法/知识点（3-20 条，按原文信息量可多可少），每条包含：category（取自 categories 的 name）、title（不超过 30 字）、content（可直接执行的步骤/做法/要点，不超过 200 字，具体、可操作，不要空话）、applicableScene（适用场景，如选题、开头钩子、脚本结构、发布运营、转化承接等，可结合账号运营场景）、sourceLocator（必须写清出处：PDF 写「第N页」，音频写时间点如「00:05:12」，其他写章节或段落定位）、tags（2-5 个关键词）。\n5. 资料中的观点、规则可能过时或与其他资料冲突，请在 conflicts 中列出需要人工注意的冲突/过时提示（每条 topic/detail/suggestion），没有则返回空数组。不要臆造冲突。\n6. 注意区分来源性质：platform_rule=平台官方规则（相对权威，但需注意版本时效）、course_view=课程观点、personal_experience=个人经验。对于课程观点和个人经验，不要包装成平台官方规则；与平台规则明显不一致时在 conflicts 中提示。\n7. 输出严格符合字段定义的 JSON 对象，所有字段必须存在，数组元素字段不得缺失；sourceLocator 不得为空字符串，不得编造原文没有的页码/时间点。',
+    shape: {
+      summary: 'string',
+      categories: [{ name: 'string', description: 'string' }],
+      items: [{
+        category: 'string',
+        title: 'string',
+        content: 'string',
+        applicableScene: 'string',
+        sourceLocator: 'string',
+        tags: ['string'],
+      }],
+      conflicts: [{ topic: 'string', detail: 'string', suggestion: 'string' }],
+    },
   },
 };
 

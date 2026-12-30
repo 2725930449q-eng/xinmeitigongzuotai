@@ -117,4 +117,15 @@ export class PublishQueryDto {
   )
   @IsIn(PUBLISH_STATUSES)
   status?: 'draft' | 'pending_approval' | 'approved' | 'scheduled' | 'published' | 'failed';
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => obj[key] === '' ? undefined : value)
+  @IsUUID()
+  clientId?: string;
+
+  @IsOptional()
+  @Transform(({ obj, key, value }) => obj[key] === '' ? undefined : value)
+  @IsString()
+  @IsIn(['douyin', 'shipinhao', 'xiaohongshu', 'bilibili'])
+  platform?: string;
 }

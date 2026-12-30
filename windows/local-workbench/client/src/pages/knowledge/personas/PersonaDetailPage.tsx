@@ -35,6 +35,7 @@ import {
   bindAccounts,
   distillPersonaSource,
   uploadPersonaAudio,
+  personaAudioOptions,
   createSource,
   generateAngles,
   getPersona,
@@ -44,10 +45,12 @@ import {
   rebuildCard,
   removeEpisode,
   updateEpisode,
+  updatePersona,
   type PersonaEpisode,
   type TopicAngle,
 } from '@client/src/api/personas';
 import { getList as listAccounts } from '@client/src/api/accounts';
+import * as clientsApi from '@client/src/api/clients';
 import { extractErrorMessage } from '@client/src/utils/error-message';
 import { cn } from '@client/src/lib/utils';
 
@@ -81,9 +84,13 @@ const PersonaDetailPage = () => {
     provider: string;
   } | null>(null);
   const [chosenSpeaker, setChosenSpeaker] = useState('');
+  const { data: audioOptions = [] } = useQuery({ queryKey: ['persona-audio-options'], queryFn: personaAudioOptions, enabled: importOpen && importMode === 'audio' });
+  const audioDestination = audioOptions[0] ?? '';
   const audioInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>([]);
+  const [primaryAccountId, setPrimaryAccountId] = useState<string | null>(null);
+  const [clientForm, setClientForm] = useState<string>('');
 
   const { data: persona, isLoading } = useQuery({
     queryKey: ['persona', id],
@@ -133,11 +140,22 @@ const PersonaDetailPage = () => {
     }
   }, [sourceItems, pendingSourceId, queryClient, id]);
 
+  const { data: clientsData } = useQuery({
+    queryKey: ['clients', 'persona-client-edit'],
+    queryFn: () => clientsApi.getList({ pageSize: 100 }),
+  });
+  const clients = clientsData?.items ?? [];
+
   useEffect(() => {
     if (persona && bindOpen) {
       setSelectedAccounts(persona.boundAccounts.map((item) => item.id));
+      setPrimaryAccountId(persona.boundAccounts.find((item) => item.isPrimary)?.id ?? null);
     }
   }, [persona, bindOpen]);
+
+  useEffect(() => {
+    if (persona) setClientForm(persona.clientId ?? '');
+  }, [persona]);
 
   const importMutation = useMutation({
     mutationFn: () =>
@@ -158,12 +176,16 @@ const PersonaDetailPage = () => {
     onError: (error) => toast.error(extractErrorMessage(error, '导入素材失败')),
   });
 
-  const audioMutation = useMutation({
-    mutationFn: () => uploadPersonaAudio(id, audioFile!, sourceTitle.trim() || undefined),
+  const audioMutation = useMutation<Awaited<ReturnType<typeof uploadPersonaAudio>>, Error, void>({
+    mutationFn: () => {
+      if (!window.confirm(`确认将此录音发给 ${audioDestination} 转写？可能产生费用。`)) throw new Error('录音未发送');
+      const retry = audioMutation.isError && window.confirm('是否已核对账单并允许重试计费未知片段？可能重复付费。取消则只恢复确定未发送的片段。');
+      return uploadPersonaAudio(id, audioFile!, sourceTitle.trim() || undefined, audioDestination, retry);
+    },
     onSuccess: (result) => {
       setAudioResult(result);
       setChosenSpeaker(result.suggestedSpeaker);
-      toast.success(`转写完成（${result.provider === 'doubao' ? '豆包' : 'DeepSeek'}），确认主角后开始蒸馏`);
+      toast.success(`转写完成（${result.provider}），确认主角后开始蒸馏`);
       queryClient.invalidateQueries({ queryKey: ['persona-sources', id] });
     },
     onError: (error) => toast.error(extractErrorMessage(error, '转写失败')),
@@ -193,7 +215,11 @@ const PersonaDetailPage = () => {
   });
 
   const bindMutation = useMutation({
-    mutationFn: () => bindAccounts(id, selectedAccounts),
+    mutationFn: () => bindAccounts(
+      id,
+      selectedAccounts,
+      selectedAccounts.length === 0 ? null : (primaryAccountId && selectedAccounts.includes(primaryAccountId) ? primaryAccountId : undefined),
+    ),
     onSuccess: () => {
       toast.success('账号绑定已更新');
       setBindOpen(false);
@@ -201,6 +227,17 @@ const PersonaDetailPage = () => {
       queryClient.invalidateQueries({ queryKey: ['personas'] });
     },
     onError: (error) => toast.error(extractErrorMessage(error, '绑定失败')),
+  });
+
+  const updateClientMutation = useMutation({
+    mutationFn: (clientId: string | null) => updatePersona(id, { clientId }),
+    onSuccess: () => {
+      toast.success('所属客户已更新');
+      queryClient.invalidateQueries({ queryKey: ['persona', id] });
+      queryClient.invalidateQueries({ queryKey: ['personas'] });
+      queryClient.invalidateQueries({ queryKey: ['clients'] });
+    },
+    onError: (error) => toast.error(extractErrorMessage(error, '更新所属客户失败')),
   });
 
   const visibilityMutation = useMutation({
@@ -263,11 +300,11 @@ const PersonaDetailPage = () => {
   return (
     <div className="p-6 lg:p-8">
       <Link
-        to="/knowledge/personas"
+        to={persona.clientId ? `/clients/${persona.clientId}` : '/clients'}
         className="inline-flex items-center gap-1.5 text-[12.5px] text-[#8b8b98] hover:text-[#17171c]"
       >
         <ArrowLeft className="h-3.5 w-3.5" />
-        返回人物志
+        {persona.clientId ? `返回客户项目${persona.clientName ? `「${persona.clientName}」` : ''}` : '返回客户项目'}
       </Link>
 
       <div className="mt-3 flex flex-wrap items-start justify-between gap-4">
@@ -282,7 +319,7 @@ const PersonaDetailPage = () => {
               </h1>
               <div className="text-[12.5px] text-[#8b8b98]">
                 {persona.role || '未填写角色'}
-                {persona.clientName ? ` · ${persona.clientName}` : ''}
+                {persona.clientName ? ` · ${persona.clientName}` : ' · 尚未归属客户'}
               </div>
             </div>
           </div>
@@ -310,6 +347,29 @@ const PersonaDetailPage = () => {
             导入素材
           </Button>
         </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-2 rounded-[12px] border border-[#ececf2] bg-white px-3 py-2 text-[12.5px]">
+        <span className="text-[#8b8b98]">所属客户项目</span>
+        <select
+          value={clientForm}
+          onChange={(e) => setClientForm(e.target.value)}
+          className="h-8 rounded-md border border-[#e6e6ee] bg-white px-2 text-[12.5px] text-[#17171c]"
+        >
+          <option value="">暂不指定</option>
+          {clients.map((c) => (
+            <option key={c.id} value={c.id}>{c.clientName}</option>
+          ))}
+        </select>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={updateClientMutation.isPending || clientForm === (persona.clientId ?? '')}
+          onClick={() => updateClientMutation.mutate(clientForm || null)}
+        >
+          {updateClientMutation.isPending ? '保存中…' : '保存归属'}
+        </Button>
+        <span className="text-[11.5px] text-[#9a9aa6]">人物志归属客户项目统一管理；修改归属前需先解除跨客户账号关联。</span>
       </div>
 
       <div className="mt-5 grid gap-4 sm:grid-cols-4">
@@ -661,8 +721,9 @@ const PersonaDetailPage = () => {
                   onChange={(event) => setAudioFile(event.target.files?.[0] ?? null)}
                   className="block w-full cursor-pointer rounded-[10px] border border-dashed border-[#e2dcff] bg-[#fbfaff] px-4 py-6 text-[12.5px] text-[#6f6f7d] file:mr-3 file:rounded-[8px] file:border-0 file:bg-[#5b3df5] file:px-3 file:py-1.5 file:text-[12px] file:text-white"
                 />
-                <div className="text-[11.5px] text-[#9a9aa6]">
-                  支持 mp3 / wav / m4a / mp4 等，单文件 ≤500MB。后台会自动转写并区分说话人。
+                <div className="space-y-2 text-[11.5px] text-[#9a9aa6]">
+                  <div>支持 mp3 / wav / m4a / mp4 等，单文件 ≤500MB。提交前确认费用及录音接收方。</div>
+                  <div>{audioDestination ? `自动转写：${audioDestination}` : '请先在 AI 设置验证语音或配置独立转写。'}</div>
                 </div>
                 {audioMutation.isPending ? (
                   <div className="flex items-center gap-2 text-[12.5px] text-[#8b8b98]">
@@ -673,7 +734,7 @@ const PersonaDetailPage = () => {
                 {audioResult ? (
                   <div className="space-y-3">
                     <div className="rounded-[10px] bg-[#fbfbfd] px-3 py-2 text-[12px] text-[#8b8b98]">
-                      识别到 {audioResult.speakers.length} 位说话人，请确认哪一位是主角：
+                      {audioResult.speakers.length ? `识别到 ${audioResult.speakers.length} 位说话人，请确认哪一位是主角：` : '此通道未区分说话人。仅在确认主要发言者就是主角时继续；多人访谈建议先核对逐字稿。'}
                     </div>
                     <div className="space-y-2">
                       {audioResult.speakers.map((speaker) => {
@@ -718,13 +779,15 @@ const PersonaDetailPage = () => {
                 {importMutation.isPending ? '提交中…' : '开始蒸馏'}
               </Button>
             ) : audioResult ? (
-              <Button size="sm" disabled={!chosenSpeaker || distillMutation.isPending} onClick={() => distillMutation.mutate()}>
-                {distillMutation.isPending ? '提交中…' : '确认主角并开始蒸馏'}
+              <Button size="sm" disabled={(audioResult.speakers.length > 0 && !chosenSpeaker) || distillMutation.isPending} onClick={() => {
+                if (window.confirm('确认主角并将逐字稿交给当前全局模型蒸馏？可能产生费用。')) distillMutation.mutate();
+              }}>
+                {distillMutation.isPending ? '提交中…' : audioResult.speakers.length ? '确认主角并开始蒸馏' : '确认主要发言者为主角并蒸馏'}
               </Button>
             ) : (
               <Button
                 size="sm"
-                disabled={!audioFile || audioMutation.isPending}
+                disabled={!audioFile || !audioDestination || audioMutation.isPending}
                 onClick={() => audioMutation.mutate()}
               >
                 {audioMutation.isPending ? '转写中…' : '上传并转写'}
@@ -740,38 +803,59 @@ const PersonaDetailPage = () => {
           <DialogHeader>
             <DialogTitle>绑定账号</DialogTitle>
           </DialogHeader>
+          <div className="text-[11.5px] text-[#9a9aa6]">
+            仅可选择同客户（或尚未归属客户）的账号，不允许跨客户关联。同一人物可关联同客户下多个账号。
+          </div>
           <div className="max-h-[320px] space-y-2 overflow-y-auto">
-            {(accountsData?.items ?? []).map((account) => {
-              const checked = selectedAccounts.includes(account.id);
-              return (
-                <label
-                  key={account.id}
-                  className={cn(
-                    'flex cursor-pointer items-center gap-3 rounded-[12px] border px-3 py-2.5 text-[13px] transition',
-                    checked
-                      ? 'border-[#e2dcff] bg-[#f7f4ff]'
-                      : 'border-[#f0f0f4] bg-white hover:bg-[#fafafc]',
-                  )}
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(event) =>
-                      setSelectedAccounts((prev) =>
-                        event.target.checked
-                          ? [...prev, account.id]
-                          : prev.filter((id) => id !== account.id),
-                      )
-                    }
-                    className="h-4 w-4 accent-[#5b3df5]"
-                  />
-                  <span className="flex-1 truncate text-[#17171c]">{account.accountName}</span>
-                </label>
-              );
-            })}
+            {(accountsData?.items ?? [])
+              .filter((account) => !account.clientId || !persona.clientId || account.clientId === persona.clientId)
+              .map((account) => {
+                const checked = selectedAccounts.includes(account.id);
+                return (
+                  <div
+                    key={account.id}
+                    className={cn(
+                      'flex items-center gap-3 rounded-[12px] border px-3 py-2.5 text-[13px] transition',
+                      checked
+                        ? 'border-[#e2dcff] bg-[#f7f4ff]'
+                        : 'border-[#f0f0f4] bg-white hover:bg-[#fafafc]',
+                    )}
+                  >
+                    <label className="flex flex-1 cursor-pointer items-center gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(event) => {
+                          if (event.target.checked) {
+                            setSelectedAccounts((prev) => [...prev, account.id]);
+                            setPrimaryAccountId((prev) => prev ?? account.id);
+                          } else {
+                            setSelectedAccounts((prev) => prev.filter((aid) => aid !== account.id));
+                            setPrimaryAccountId((prev) => (prev === account.id ? null : prev));
+                          }
+                        }}
+                        className="h-4 w-4 accent-[#5b3df5]"
+                      />
+                      <span className="flex-1 truncate text-[#17171c]">{account.accountName}</span>
+                    </label>
+                    {checked && (
+                      <label className="flex items-center gap-1 text-[11.5px] text-[#5b3df5] whitespace-nowrap cursor-pointer">
+                        <input
+                          type="radio"
+                          name="persona-primary-account"
+                          checked={primaryAccountId === account.id}
+                          onChange={() => setPrimaryAccountId(account.id)}
+                          className="accent-[#5b3df5]"
+                        />
+                        主要出镜
+                      </label>
+                    )}
+                  </div>
+                );
+              })}
           </div>
           <div className="text-[11.5px] text-[#9a9aa6]">
-            绑定后，这些账号生成脚本时会自动按这个人的口吻写。
+            主要出镜账号生成脚本时会按该人物的完整资料与口吻写；关联的其他账号仅把该人物作为对比视角或配角，不混用口吻。人物私密内容不会作为公开脚本素材。
           </div>
           <DialogFooter>
             <Button variant="secondary" size="sm" onClick={() => setBindOpen(false)}>

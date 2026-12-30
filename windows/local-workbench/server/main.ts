@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { Logger, ValidationPipe } from '@nestjs/common';
-import { basename, extname, join } from 'path';
+import { join, extname, basename } from 'path';
 import { __express as hbsExpressEngine } from 'hbs';
 
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -43,11 +43,16 @@ async function bootstrap() {
   });
 
   // 审计 A-15：基础安全响应头（本地应用也防止被其他网页嵌入/嗅探）
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    // 每次构建都会生成带哈希的新资源名；入口页面必须实时获取，避免白屏时继续引用旧资源。
+    if (req.method === 'GET' && !req.path.startsWith('/api/') && !req.path.startsWith('/assets/')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+    }
     next();
   });
 
@@ -77,23 +82,35 @@ async function bootstrap() {
   app.setBaseViewsDir(join(process.cwd(), 'dist/client'));
   app.setViewEngine('html');
   app.engine('html', hbsExpressEngine);
-  // 审计：上传目录只允许内联展示白名单内的图片/音视频；
-  // 其他扩展名（如 .html/.svg）强制下载，避免同源脚本执行
-  const INLINE_SAFE_EXTS = new Set([
-    '.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif',
-    '.mp4', '.mov', '.webm', '.m4v',
-    '.mp3', '.m4a', '.wav', '.ogg', '.aac',
+  // /local-files 放的是上传的视频/图片，只允许安全媒体直接内联；
+  // .html / .svg 等同源渲染会执行脚本，统一改成下载，避免预览变成 XSS 入口。
+  const INLINE_MEDIA_EXTENSIONS = new Set([
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.gif',
+    '.webp',
+    '.mp4',
+    '.mov',
+    '.m4v',
+    '.avi',
+    '.mkv',
+    '.webm',
+    '.mp3',
+    '.wav',
+    '.bmp',
+    '.avif',
+    '.m4a',
+    '.ogg',
+    '.aac',
   ]);
   app.useStaticAssets(join(process.cwd(), 'data', 'uploads'), {
     prefix: '/local-files',
     setHeaders: (res, filePath) => {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       const ext = extname(filePath).toLowerCase();
-      if (!INLINE_SAFE_EXTS.has(ext)) {
-        res.setHeader(
-          'Content-Disposition',
-          `attachment; filename*=UTF-8''${encodeURIComponent(basename(filePath))}`,
-        );
+      if (!INLINE_MEDIA_EXTENSIONS.has(ext)) {
+        res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(basename(filePath))}`);
       }
     },
   });
@@ -101,6 +118,14 @@ async function bootstrap() {
   app.useStaticAssets(join(process.cwd(), 'dist', 'client'), {
     prefix: '/',
     index: false,
+    setHeaders: (res, filePath) => {
+      // 入口 HTML 由模板动态渲染，禁止浏览器/代理缓存旧版资源引用；
+      // 带哈希的静态资源可长期缓存，但本地客户端更新后必须先拿到新入口。
+      if (extname(filePath).toLowerCase() === '.html') {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+      }
+    },
   });
 
   await app.listen(port, host);

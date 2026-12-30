@@ -7,26 +7,8 @@ import {
   renderPillAvatar,
 } from '@client/src/components/business-ui/entity-combobox/item-pill';
 import type { ComboboxSize } from '@client/src/components/business-ui/entity-combobox/size-variants';
-import { UserProfile } from '@client/src/components/business-ui/user-profile/user-profile';
 import type { AccountType } from '@client/src/components/business-ui/user-select/types';
-import { cn } from '@/lib/utils';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@client/src/components/ui/popover';
 
-/**
- * 阻止 Popover 打开时的自动聚焦。
- *
- * Radix 的 FocusScope 在弹层挂载时会把焦点给容器里第一个可聚焦元素。人员卡片
- * 挂载那一刻内容就已经在了（飞书名片里有「消息」等按钮），于是一打开就有个
- * 按钮带上焦点环。这是张只读预览卡，焦点应该留在触发器上 —— Radix 自己的
- * HoverCard 也是这么处理的。
- */
-const handleProfileOpenAutoFocus = (event: Event) => {
-  event.preventDefault();
-};
 
 export type UserPillProps = {
   /**
@@ -86,8 +68,6 @@ export type UserPillProps = {
 };
 
 export const UserPill: React.FC<UserPillProps> = ({
-  userId,
-  accountType = 'apaas',
   label,
   avatarUrl,
   size = 'medium',
@@ -95,53 +75,19 @@ export const UserPill: React.FC<UserPillProps> = ({
   maxTextLength,
   suffix,
   className,
-  enableProfile = true,
   avatarFallback,
 }) => {
-  const baseAvatarElement = renderPillAvatar({
+  const avatarElement = renderPillAvatar({
     avatarUrl,
     label,
     size,
     avatarFallback,
   });
 
-  const avatarWithPopover = React.useMemo(() => {
-    if (!enableProfile) {
-      return baseAvatarElement;
-    }
-
-    const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
-      e.stopPropagation();
-    };
-
-    return (
-      <Popover>
-        <PopoverTrigger asChild>
-          <button
-            type="button"
-            className={cn('cursor-pointer rounded-full')}
-            onClick={handleClick}
-          >
-            {baseAvatarElement}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent
-          side="bottom"
-          align="start"
-          sideOffset={8}
-          onOpenAutoFocus={handleProfileOpenAutoFocus}
-          className="w-80 p-0"
-        >
-          <UserProfile userId={userId} accountType={accountType} />
-        </PopoverContent>
-      </Popover>
-    );
-  }, [enableProfile, baseAvatarElement, userId, accountType]);
-
   return (
     <ItemPill
       label={label}
-      avatar={avatarWithPopover}
+      avatar={avatarElement}
       className={className}
       maxTextLength={maxTextLength}
       suffix={suffix}

@@ -1,0 +1,2 @@
+# Windows v3.0 recorded the exact CRLF bytes of this migration in schema_migrations.
+022_persona_account_links.sql -text whitespace=cr-at-eol

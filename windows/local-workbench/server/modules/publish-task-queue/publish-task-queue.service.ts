@@ -9,12 +9,8 @@ import {
   DRIZZLE_DATABASE,
   type PostgresJsDatabase,
 } from '@lark-apaas/fullstack-nestjs-core';
-import { realProjectRoot } from './agent-launcher';
+import { probeLogin, type LoginProbe } from './agent-launcher';
 import { and, asc, count, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
-import { rm } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
-import { sep, resolve } from 'node:path';
 import type {
   AccountLoginStatus as AccountLoginStatusType,
   AccountLoginStatusListResponse,
@@ -33,6 +29,7 @@ import {
   publishItems,
   publishTaskLogs,
   publishTaskQueue,
+  publishWorkGroups,
   scripts,
 } from '@server/database/schema';
 import {
@@ -49,6 +46,7 @@ import {
 interface ClaimedTaskRow extends Record<string, unknown> {
   id: string;
   account_id: string | null;
+  login_mode: string | null;
   platform: string;
   video_path: string;
   title: string;
@@ -245,6 +243,21 @@ export class PublishTaskQueueService {
     const scheduledTime = toScheduledTime(dto.scheduledTime);
     const drill = dto.drill ?? false;
 
+    // 幂等：同一 idempotencyKey 重复提交直接返回已创建任务，不产生重复任务/重复发布
+    if (dto.idempotencyKey) {
+      const existingGroup = await this.db
+        .select({ taskId: publishWorkGroups.taskId })
+        .from(publishWorkGroups)
+        .where(eq(publishWorkGroups.createKey, dto.idempotencyKey))
+        .limit(1);
+      if (existingGroup.length > 0 && existingGroup[0].taskId) {
+        return this.getById(existingGroup[0].taskId);
+      }
+    }
+    if (dto.scheduleDate && !/^\d{4}-\d{2}-\d{2}$/.test(dto.scheduleDate)) {
+      throw new BadRequestException('排期日期格式须为 YYYY-MM-DD');
+    }
+
     // 同一视频 + 同一标题在 30 分钟内重复提交时提醒，避免手滑发两条
     if (!dto.force) {
       const recent = await this.db
@@ -314,6 +327,58 @@ export class PublishTaskQueueService {
 
     const mainId = mainRows[0].id;
 
+    // 作品分发组：一条作品、一次排期、多平台分发；主动新增（无排期/额外标记）不抵消计划内需求
+    let workGroupId: string | null = null;
+    if (!guest && accountId) {
+      const accountRows = await this.db
+        .select({ clientId: accounts.clientId })
+        .from(accounts)
+        .where(eq(accounts.id, accountId))
+        .limit(1);
+      const isExtra = dto.isExtra ?? !dto.scheduleDate;
+      try {
+        const insertedGroup = await this.db
+          .insert(publishWorkGroups)
+          .values({
+            accountId,
+            clientId: accountRows[0]?.clientId ?? null,
+            title: dto.title,
+            scriptId: dto.scriptId ?? null,
+            topicId: dto.topicId ?? null,
+            taskId: mainId,
+            slotDate: dto.scheduleDate ?? null,
+            slotIndex: dto.scheduleSlotIndex ?? 0,
+            platforms: ordered,
+            isExtra,
+            createKey: dto.idempotencyKey ?? null,
+          })
+          .returning({ id: publishWorkGroups.id });
+        workGroupId = insertedGroup[0]?.id ?? null;
+      } catch (error) {
+        // 并发同幂等键：唯一索引冲突后返回已存在的任务
+        if (dto.idempotencyKey) {
+          const existed = await this.db
+            .select({ taskId: publishWorkGroups.taskId })
+            .from(publishWorkGroups)
+            .where(eq(publishWorkGroups.createKey, dto.idempotencyKey))
+            .limit(1);
+          if (existed.length > 0 && existed[0].taskId) {
+            // 清理本次刚建的主任务，避免重复
+            await this.db.delete(publishTaskLogs).where(eq(publishTaskLogs.taskId, mainId));
+            await this.db.delete(publishTaskQueue).where(eq(publishTaskQueue.id, mainId));
+            return this.getById(existed[0].taskId);
+          }
+        }
+        throw error;
+      }
+      if (workGroupId) {
+        await this.db
+          .update(publishTaskQueue)
+          .set({ workGroupId })
+          .where(eq(publishTaskQueue.id, mainId));
+      }
+    }
+
     for (const platform of ordered) {
       await this.db.insert(publishTaskQueue).values({
         accountId,
@@ -331,6 +396,7 @@ export class PublishTaskQueueService {
         topicId: dto.topicId ?? null,
         scriptId: dto.scriptId ?? null,
         drill,
+        workGroupId,
       });
     }
 
@@ -411,6 +477,7 @@ export class PublishTaskQueueService {
           SELECT id
           FROM publish_task_queue
           WHERE status = 'pending'
+            AND (scheduled_time IS NULL OR scheduled_time <= CURRENT_TIMESTAMP)
             AND (${platformValue}::text IS NULL OR platform = ${platformValue}::text)
             -- 有子任务的主任务只是容器，不交给代理执行，避免重复发布
             AND NOT EXISTS (
@@ -437,6 +504,7 @@ export class PublishTaskQueueService {
       (row: ClaimedTaskRow) => ({
         id: row.id,
         accountId: row.account_id ?? undefined,
+        loginMode: row.login_mode === 'guest' ? 'guest' : 'account',
         accountName: row.account_name ?? undefined,
         clientId: row.client_id ?? undefined,
         clientName: row.client_name ?? undefined,
@@ -759,67 +827,44 @@ export class PublishTaskQueueService {
     }
   }
 
-  /**
-   * 清除某账号某平台的登录态：删除该账号专属的浏览器 profile 目录，
-   * 并把状态重置为 unknown。用于扫码扫错账号后重新登录。
-   */
-  async clearLoginSession(accountId: string, platform: string): Promise<{ cleared: boolean }> {
-    // 只接受合法 uuid 与平台枚举，任何越界输入直接 400（防路径穿越 / 命令注入）
-    const accountPattern = /^[0-9a-fA-F-]{8,64}$/;
-    if (!accountPattern.test(accountId)) {
-      throw new BadRequestException('账号 ID 不合法');
-    }
-    if (!['douyin', 'shipinhao'].includes(platform)) {
-      throw new BadRequestException('平台参数不合法');
-    }
+  private readonly refreshing = new Set<string>();
 
-    const base = realProjectRoot();
-    const profilesRoot = resolve(base, '..', 'local-agent-working', 'browser_profiles');
-    const root = resolve(profilesRoot, accountId, platform);
-    // 断言删除目标一定在 browser_profiles 之内（防御 symlink / .. 拼接）
-    if (!root.startsWith(profilesRoot + sep)) {
-      throw new BadRequestException('登录目录不合法');
-    }
-
-    // Chrome 退出时会把内存中的 cookie 写回配置目录，必须先杀掉占用该目录的进程再删除。
-    // 注意：路径作为 argv 参数传入，不拼进 PowerShell 字符串，避免单引号注入。
+  async refreshLogin(accountId: string, platform: string, clear = false): Promise<LoginProbe> {
+    const key = `${accountId}:${platform}`;
+    const busy = (remark: string): LoginProbe => ({ status: 'busy', remark });
+    if (this.refreshing.has(key)) return busy('该账号正在检测或清除，请稍后再试');
+    this.refreshing.add(key);
     try {
-      if (process.platform === 'win32') {
-        const script =
-          'Get-CimInstance Win32_Process | Where-Object { $args[0] -and $_.CommandLine -like ("*" + $args[0] + "*") } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }';
-        spawnSync('powershell.exe', ['-NoProfile', '-Command', script, root], {
-          windowsHide: true,
-          timeout: 15000,
-        });
-      } else {
-        spawnSync('pkill', ['-f', root], { timeout: 15000 });
-      }
-    } catch {
-      // 杀进程失败不阻断后续删除尝试
+      const [account] = await this.db.select({ name: accounts.accountName }).from(accounts)
+        .where(eq(accounts.id, accountId)).limit(1);
+      if (!account) throw new NotFoundException('账号档案不存在');
+      const [session] = await this.db.select({
+        id: accountLoginStatus.id, remark: accountLoginStatus.remark,
+        version: sql<string>`cast(${accountLoginStatus.detectedAt} as text)`,
+      }).from(accountLoginStatus).where(and(eq(accountLoginStatus.accountId, accountId),
+        eq(accountLoginStatus.platform, platform))).limit(1);
+      if (!session || (!clear && session.remark?.startsWith('已手动清除'))) return busy('无可刷新的登录记录');
+      const result = await probeLogin(accountId, platform, account.name, clear);
+      if (result.status === 'busy' || result.inconclusive) return result;
+      if (clear !== (result.status === 'cleared')) return busy('未能确认操作结果');
+      const updated = await this.db.update(accountLoginStatus).set({
+        status: clear ? 'unknown' : result.status,
+        remark: clear ? '已手动清除，请重新扫码' : result.remark,
+        detectedAt: new Date(),
+      }).where(and(eq(accountLoginStatus.id, session.id),
+        eq(accountLoginStatus.accountId, accountId), eq(accountLoginStatus.platform, platform),
+        sql`cast(${accountLoginStatus.detectedAt} as text) is not distinct from ${session.version}`,
+        sql`exists (select 1 from ${accounts} where ${accounts.id} = ${accountId} and ${accounts.accountName} = ${account.name})`,
+      )).returning({ id: accountLoginStatus.id });
+      return updated.length ? result : busy('账号或登录记录已变化，请重新核对');
+    } finally {
+      this.refreshing.delete(key);
     }
-    await new Promise((resolveDelay) => setTimeout(resolveDelay, 1200));
+  }
 
-    let cleared = false;
-    for (let attempt = 0; attempt < 3 && !cleared; attempt += 1) {
-      try {
-        await rm(root, { recursive: true, force: true });
-        cleared = true;
-      } catch {
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 800));
-      }
-    }
-
-    await this.db
-      .update(accountLoginStatus)
-      .set({ status: 'unknown', remark: '已手动清除，请重新扫码', detectedAt: new Date() })
-      .where(
-        and(
-          eq(accountLoginStatus.accountId, accountId),
-          eq(accountLoginStatus.platform, platform),
-        ),
-      );
-
-    return { cleared: cleared && !existsSync(root) };
+  async clearLoginSession(accountId: string, platform: string) {
+    const result = await this.refreshLogin(accountId, platform, true);
+    return { cleared: result.status === 'cleared', remark: result.remark };
   }
 
   // ========== 登录态接口 ==========
@@ -1032,6 +1077,7 @@ export class PublishTaskQueueService {
         platform: publishTaskQueue.platform,
         status: publishTaskQueue.status,
         scheduledTime: publishTaskQueue.scheduledTime,
+        failureReason: publishTaskQueue.failureReason,
       })
       .from(publishTaskQueue)
       .where(eq(publishTaskQueue.parentId, parentId));
@@ -1090,10 +1136,12 @@ export class PublishTaskQueueService {
       .limit(1);
     const isGuest = mainRow[0]?.loginMode === 'guest' || !mainRow[0]?.accountId;
 
-    // 只要有一个平台发成功就回写日历，避免"部分成功"完全丢失记录
-    const succeeded = children.filter((c) => okStatuses.includes(c.status));
-    if (!isGuest && succeeded.length > 0) {
-      await this.syncPublishItems(parentId, succeeded, allOk);
+    // 只要有一个平台有终态就回写日历（含部分成功/失败），并保留各平台独立状态
+    const terminal = children.filter(
+      (c) => okStatuses.includes(c.status) || c.status === 'failed',
+    );
+    if (!isGuest && terminal.length > 0) {
+      await this.syncPublishItems(parentId, terminal, allOk);
     }
     // 脚本状态只在全部平台都成功时才置为已发布
     if (allOk) {
@@ -1120,7 +1168,7 @@ export class PublishTaskQueueService {
   /** 把主任务结果写入发布管理，sourceTaskId 保证只写一次（后续只更新）。 */
   private async syncPublishItems(
     mainTaskId: string,
-    children: { platform: string; status: string; scheduledTime: Date | null }[],
+    children: { platform: string; status: string; scheduledTime: Date | null; failureReason?: string | null }[],
     _allOk: boolean,
   ): Promise<void> {
     const mainRows = await this.db
@@ -1142,11 +1190,17 @@ export class PublishTaskQueueService {
     if (main.drill || !main.accountId) return;
 
     const platforms = children.map((c) => c.platform);
-    // 部分成功也算发布完成：有平台发出去就要落到日历，否则用户完全看不到记录
+    const platformStatus: Record<string, string> = {};
+    const isCancelled = (c: { status: string; failureReason?: string | null }) =>
+      c.status === 'failed' && (c.failureReason ?? '').includes('用户已取消');
+    for (const c of children) platformStatus[c.platform] = isCancelled(c) ? 'cancelled' : c.status;
+    // 部分成功也算发布完成：有平台发出去就要落到日历；失败/取消平台状态独立保留
     const anyPublished = children.some(
-      (c) => c.status === 'published' || (c.status === 'success' && !c.scheduledTime),
+      (c) => c.status === 'published' || c.status === 'success',
     );
-    const status = anyPublished ? 'published' : 'scheduled';
+    const allFailed = children.length > 0 && children.every((c) => c.status === 'failed' && !isCancelled(c));
+    const allCancelled = children.length > 0 && children.every((c) => isCancelled(c));
+    const status = anyPublished ? 'published' : allCancelled ? 'cancelled' : allFailed ? 'failed' : 'scheduled';
 
     const existing = await this.db
       .select({ id: publishItems.id })
@@ -1159,6 +1213,7 @@ export class PublishTaskQueueService {
         .update(publishItems)
         .set({
           platforms,
+          platformStatus,
           status,
           publishedTime: anyPublished ? new Date() : null,
           scheduledTime: main.scheduledTime,
@@ -1173,6 +1228,7 @@ export class PublishTaskQueueService {
       topicId: main.topicId,
       scriptId: main.scriptId,
       platforms,
+      platformStatus,
       scheduledTime: main.scheduledTime,
       publishedTime: anyPublished ? new Date() : null,
       status,

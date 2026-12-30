@@ -3,7 +3,7 @@
 基于《良策AI工作台自动化发布流程规格》第8章走查结果
 关键差异：登录态脆弱、发表即公开、定时选完点页面空白处确认
 """
-from playwright.sync_api import sync_playwright, BrowserContext, Page
+from playwright.sync_api import Page
 from pathlib import Path
 import subprocess
 import os
@@ -15,79 +15,13 @@ CREATE_URL = "https://channels.weixin.qq.com/platform/post/create"
 LIST_URL = "https://channels.weixin.qq.com/platform/post/list"
 
 
-def _kill_profile_chrome(profile_dir: str) -> None:
-    """启动前清掉占用该 profile 的残留 Chrome，否则会报"会话已在另一个会话中打开"。"""
-    if not profile_dir:
-        return
-    try:
-        subprocess.run(
-            [
-                "powershell.exe", "-NoProfile", "-Command",
-                "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*"
-                + profile_dir.replace("\\", "\\\\").replace("'", "''")
-                + "*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
-            ],
-            capture_output=True, timeout=20,
-        )
-        time.sleep(1.5)
-    except Exception:
-        pass
-    # Chrome 崩退会留下单例锁，不清掉会一直报"会话已在另一个会话中打开"
-    for name in ("SingletonLock", "SingletonCookie", "SingletonSocket"):
-        try:
-            (Path(profile_dir) / name).unlink()
-        except Exception:
-            pass
+from agent import browser_profile
+from agent.nickname import check_before_upload
+from agent.platform_identity import verify_upload_page, sph_identity as read_identity
 
 
-def _launch_once(pw, data_dir, headless: bool, channel: str | None):
-    """按指定 channel 启动持久化 context；channel=None 表示用 Playwright 自带 Chromium。"""
-    kwargs = dict(
-        user_data_dir=str(data_dir),
-        headless=headless,
-        no_viewport=True,
-        args=[
-            "--disable-blink-features=AutomationControlled",
-            "--test-type",
-            "--deny-permission-prompts",
-            "--window-size=1920,1080",
-            "--use-fake-ui-for-media-stream",
-        ],
-    )
-    if channel:
-        kwargs["channel"] = channel
-    return pw.chromium.launch_persistent_context(**kwargs)
-
-
-def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
-    """启动持久化 context。
-
-    优先用系统已装的 Chrome（channel=chrome）；便携版目标机器可能没装 Chrome，
-    这时自动回退到包内自带的 Chromium（PLAYWRIGHT_BROWSERS_PATH 指向便携版 browsers 目录）。
-    返回 (playwright, context, page)
-    """
-    data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
-    data_dir.mkdir(parents=True, exist_ok=True)
-    pw = sync_playwright().start()
-    try:
-        context = _launch_once(pw, data_dir, headless, "chrome")
-    except Exception as chrome_error:  # noqa: BLE001
-        print(f"⚠️  系统 Chrome 启动失败，改用内置 Chromium：{chrome_error}")
-        try:
-            context = _launch_once(pw, data_dir, headless, None)
-        except Exception as chromium_error:  # noqa: BLE001
-            try:
-                pw.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            raise RuntimeError(
-                f"浏览器启动失败：系统 Chrome（{chrome_error}）；"
-                f"内置 Chromium（{chromium_error}）。"
-                "请确认已安装 Chrome，或使用带内置浏览器的便携版。"
-            )
-
-    page = context.pages[0] if context.pages else context.new_page()
-    return pw, context, page
+def launch_context(headless=False, profile_dir=None):
+    return browser_profile.launch_context(headless, profile_dir or BROWSER_DATA_DIR)
 
 
 def _scroll_click(page: Page, locator, timeout: int = 8000) -> bool:
@@ -118,7 +52,7 @@ def _all_text(page: Page) -> str:
     parts = []
     for frame in page.frames:
         try:
-            parts.append(frame.inner_text("body"))
+            parts.append(frame.evaluate("() => document.body?.innerText || ''"))
         except Exception:
             continue
     return "\n".join(parts)
@@ -182,48 +116,6 @@ def _logged_in_now(page: Page) -> bool:
     return False
 
 
-
-def read_identity(page: Page) -> dict:
-    """读取当前登录的视频号身份：视频号ID 与昵称。
-
-    页面是懒加载的，需要等「视频号ID」真正渲染出来，不能只等 3 秒。
-    """
-    import re as _re
-
-    sph_id = ""
-    nickname = ""
-
-    for attempt in range(12):
-        try:
-            if attempt == 0:
-                page.goto(PLATFORM_URL, wait_until="domcontentloaded")
-            time.sleep(2.5)
-            text = _all_text(page)
-        except Exception:
-            continue
-
-        m = _re.search(r"视频号ID[:：]\s*([A-Za-z0-9_-]{6,})", text)
-        if m:
-            sph_id = m.group(1)
-
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        for idx, line in enumerate(lines):
-            if "视频号ID" in line:
-                # 行内形如「视频号ID:sphxxxx」时，上一行才是账号昵称
-                same_line = _re.sub(r"视频号ID[:：].*$", "", line).strip()
-                if same_line and "视频号" not in same_line:
-                    nickname = same_line
-                elif idx > 0:
-                    candidate = lines[idx - 1]
-                    if "助手" not in candidate:
-                        nickname = candidate
-                break
-
-        if sph_id:
-            break
-        print(f"   身份读取中... ({attempt + 1}/12)")
-
-    return {"sph_id": sph_id, "nickname": nickname}
 
 def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None, should_abort=None):
     if check_login(page):
@@ -290,6 +182,7 @@ def upload_video(page: Page, video_path: str):
     try:
         file_input = page.locator("input[type='file']").first
         file_input.wait_for(state="attached", timeout=10000)
+        verify_upload_page(page, CREATE_URL)
         file_input.set_input_files(video_path)
         print("   文件已注入")
     except Exception as e:
@@ -1668,28 +1561,7 @@ def run(video_path: str, title: str = "", description: str = "", tags: list = No
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
         ensure_login(page, login_timeout, on_qr_wait, should_abort)
-        if on_login:
-            # 临时发布：必须真的读到账号昵称才算登录成功。
-            # 平台登录页有时也带「内容管理」等字样，check_login 可能误判；
-            # 这里再等一轮，直到读到昵称或超时，避免对着登录页填表。
-            label = ""
-            waited = 0
-            while True:
-                try:
-                    identity = read_identity(page)
-                    label = str((identity or {}).get("nickname") or "").strip()
-                except Exception as exc:  # noqa: BLE001
-                    print(f"   读取账号昵称失败: {exc}")
-                if label:
-                    break
-                if waited >= login_timeout:
-                    raise RuntimeError("登录未完成：没读到账号昵称，请重新扫码后再试")
-                if should_abort and should_abort():
-                    raise RuntimeError("用户已取消")
-                time.sleep(5)
-                waited += 5
-                print(f"   等待扫码确认... ({waited}/{login_timeout}s)")
-            on_login(label)
+        check_before_upload(page, read_identity, on_login, should_abort)
         upload_video(page, video_path)
         set_cover(page)
         fill_description(page, title, tags)
@@ -1728,12 +1600,3 @@ def run(video_path: str, title: str = "", description: str = "", tags: list = No
             pw.stop()
         except Exception:
             pass
-
-
-if __name__ == "__main__":
-    video = r"D:\工作\客户成功资料\良策内部项目\吕总IP\成品数字人\测试视频.mp4"
-    run(
-        video_path=video,
-        description="自动化程序测试-请忽略 #AI出海",
-        tags=["AI出海"],
-    )

@@ -45,7 +45,7 @@ class CloudClient:
         if not self.base_url:
             raise CloudError("未配置 base_url")
         url = self.base_url + path
-        body = json.dumps(payload or {}).encode("utf-8")
+        body = None if method == 'GET' else json.dumps(payload or {}).encode("utf-8")
         req = urllib.request.Request(url, data=body, headers=self._headers(), method=method)
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:

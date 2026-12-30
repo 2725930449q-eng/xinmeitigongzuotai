@@ -24,6 +24,9 @@ export class PublishController {
     return this.publishService.getList(query);
   }
 
+  @Get('actual-stats')
+  actual(@Query() query: Record<string, string>) { return this.publishService.actualStats(query); }
+
   @Get(':id')
   async getById(@Param('id') id: string) {
     return this.publishService.getById(id);

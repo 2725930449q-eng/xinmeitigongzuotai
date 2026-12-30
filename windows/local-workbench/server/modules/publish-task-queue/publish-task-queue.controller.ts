@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Body,
   Controller,
   Delete,
@@ -43,6 +42,7 @@ import {
   ensureAgentRunning,
   getAgentStatus as getAgentStatusSnapshot,
   openAccountDashboard,
+  probeLogin,
   startAccountLogin,
 } from './agent-launcher';
 
@@ -91,6 +91,20 @@ export class PublishTaskQueueController {
     return { items: await this.publishTaskQueueService.getLoginMatrix() };
   }
 
+  private loginTarget(body: { accountId?: string; platform?: string }) {
+    if (typeof body?.accountId !== 'string' || !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(body.accountId)
+      || (body.platform !== 'douyin' && body.platform !== 'shipinhao')) {
+      throw new BadRequestException('请指定有效的账号 ID 与平台');
+    }
+    return { accountId: body.accountId.toLowerCase(), platform: body.platform };
+  }
+
+  @Post('login-refresh')
+  async refreshLogin(@Body() body: { accountId?: string; platform?: string }) {
+    const { accountId, platform } = this.loginTarget(body);
+    return this.publishTaskQueueService.refreshLogin(accountId, platform);
+  }
+
   @Post('login-session')
   async startLoginSession(
     @Body() body: { accountId?: string; platform?: string },
@@ -98,35 +112,15 @@ export class PublishTaskQueueController {
     if (!body?.accountId || !body?.platform) {
       throw new BadRequestException('请指定账号和平台');
     }
-    const result = startAccountLogin(body.accountId, body.platform);
+    const { accountId, platform } = this.loginTarget(body);
+    const check = await probeLogin(accountId, platform, '', 'check');
+    if (check.status !== 'available') throw new ServiceUnavailableException(check.remark);
+    const result = startAccountLogin(accountId, platform);
     if (!result.running) {
       // 拉起失败必须让前端看到原因，不能返回 200 让用户干等
       throw new ServiceUnavailableException(
         result.error ||
           '未能启动登录浏览器：发布代理不可用，请在「账号登录态」页点「环境自检」查看详情。',
-      );
-    }
-    return result;
-  }
-
-  @Post('dashboard-session')
-  async openDashboardSession(
-    @Body() body: { accountId?: string; platform?: string },
-  ) {
-    if (!body?.accountId || !body?.platform) {
-      throw new BadRequestException('请指定账号和平台');
-    }
-    if (body.platform !== 'douyin' && body.platform !== 'shipinhao') {
-      throw new BadRequestException('平台参数不合法');
-    }
-    const result = openAccountDashboard(body.accountId, body.platform);
-    if (!result.running) {
-      // 被占用属于可预期冲突，返回 409 让前端直接展示原因
-      if (result.error && result.error.includes('占用')) {
-        throw new ConflictException(result.error);
-      }
-      throw new ServiceUnavailableException(
-        result.error || '未能打开后台窗口，请在「账号登录态」页点「环境自检」查看详情。',
       );
     }
     return result;
@@ -139,7 +133,25 @@ export class PublishTaskQueueController {
     if (!body?.accountId || !body?.platform) {
       throw new BadRequestException('请指定账号和平台');
     }
-    return this.publishTaskQueueService.clearLoginSession(body.accountId, body.platform);
+    const { accountId, platform } = this.loginTarget(body);
+    return this.publishTaskQueueService.clearLoginSession(accountId, platform);
+  }
+
+  @Post('dashboard-session')
+  async startDashboardSession(
+    @Body() body: { accountId?: string; platform?: string },
+  ) {
+    const { accountId, platform } = this.loginTarget(body);
+    const check = await probeLogin(accountId, platform, '', 'check');
+    if (check.status !== 'available') throw new ServiceUnavailableException(check.remark);
+    const result = openAccountDashboard(accountId, platform);
+    if (!result.running) {
+      throw new ServiceUnavailableException(
+        result.error ||
+          '未能打开平台后台浏览器：发布代理不可用，请在「账号登录态」页点「环境自检」查看详情。',
+      );
+    }
+    return result;
   }
 
   @Get(':id')

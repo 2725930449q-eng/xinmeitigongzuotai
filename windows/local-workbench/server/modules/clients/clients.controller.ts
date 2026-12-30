@@ -37,7 +37,6 @@ import type {
   ClientDocumentUploadResponse,
   ClientKbGenerateResponse,
   ClientKbSummary,
-  ClientKbSyncResponse,
 } from '@shared/api.interface';
 import type {
   ClientProfileToStructuredKnowledgeOneInput,
@@ -365,13 +364,6 @@ export class ClientsController {
   @Post(':id/generate-kb')
   async generateKb(@Param('id', new ParseUUIDPipe()) id: string): Promise<ClientKbGenerateResponse> {
     const { summary } = await this.organize(id, {});
-    return { summary, kbSynced: false };
-  }
-
-  @Post(':id/sync-to-feishu')
-  async syncKbToFeishu(
-    @Param('id', new ParseUUIDPipe()) id: string,
-  ): Promise<ClientKbSyncResponse> {
-    return this.clientsService.syncKbToFeishu(id);
+    return { summary };
   }
 }

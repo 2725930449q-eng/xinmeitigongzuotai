@@ -20,6 +20,11 @@
     "dist",
     "public",
     "source_package",
-    "client/src/api/gen"
+    "client/src/api/gen",
+    // 旧版原地升级可能留下这些已退役的界面文件。
+    "client/src/pages/planning", "client/src/pages/plans", "client/src/pages/settings/feishu",
+    "client/src/components/plan-document", "client/src/components/planning-document",
+    "client/src/components/business-ui/user-profile", "client/src/api/content-plans.ts",
+    "client/src/api/planning-docs.ts", "client/src/api/plans.ts", "client/src/api/feishu-config.ts"
   ]
 }

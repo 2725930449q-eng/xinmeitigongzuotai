@@ -13,6 +13,6 @@ import { LocalFileController } from './local-file.controller';
       useExisting: LocalFileService,
     },
   ],
-  exports: [FileService],
+  exports: [FileService, LocalFileService],
 })
 export class LocalFileModule {}

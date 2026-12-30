@@ -2,7 +2,7 @@
 抖音自动发布模块
 基于《良策AI工作台自动化发布流程规格（分平台·抖音篇）》走查结果
 """
-from playwright.sync_api import sync_playwright, BrowserContext, Page
+from playwright.sync_api import Page
 from pathlib import Path
 import time
 import sys
@@ -13,54 +13,13 @@ UPLOAD_URL = "https://creator.douyin.com/creator-micro/content/upload"
 MANAGE_URL = "https://creator.douyin.com/creator-micro/content/manage"
 
 
-def _launch_once(pw, data_dir, headless: bool, channel: str | None):
-    """按指定 channel 启动持久化 context；channel=None 表示用 Playwright 自带 Chromium。"""
-    kwargs = dict(
-        user_data_dir=str(data_dir),
-        headless=headless,
-        no_viewport=True,
-        args=[
-            "--disable-blink-features=AutomationControlled",
-            "--test-type",
-            "--deny-permission-prompts",
-            "--window-size=1920,1080",
-            "--use-fake-ui-for-media-stream",
-        ],
-    )
-    if channel:
-        kwargs["channel"] = channel
-    return pw.chromium.launch_persistent_context(**kwargs)
+from agent import browser_profile
+from agent.nickname import check_before_upload
+from agent.platform_identity import verify_upload_page, douyin_identity as read_identity
 
 
-def launch_context(headless: bool = False, profile_dir: str = None) -> tuple:
-    """启动持久化 context。
-
-    优先用系统已装的 Chrome（channel=chrome）；便携版目标机器可能没装 Chrome，
-    这时自动回退到包内自带的 Chromium（PLAYWRIGHT_BROWSERS_PATH 指向便携版 browsers 目录）。
-    返回 (playwright, context, page)
-    """
-    data_dir = Path(profile_dir) if profile_dir else BROWSER_DATA_DIR
-    data_dir.mkdir(parents=True, exist_ok=True)
-    pw = sync_playwright().start()
-    try:
-        context = _launch_once(pw, data_dir, headless, "chrome")
-    except Exception as chrome_error:  # noqa: BLE001
-        print(f"⚠️  系统 Chrome 启动失败，改用内置 Chromium：{chrome_error}")
-        try:
-            context = _launch_once(pw, data_dir, headless, None)
-        except Exception as chromium_error:  # noqa: BLE001
-            try:
-                pw.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            raise RuntimeError(
-                f"浏览器启动失败：系统 Chrome（{chrome_error}）；"
-                f"内置 Chromium（{chromium_error}）。"
-                "请确认已安装 Chrome，或使用带内置浏览器的便携版。"
-            )
-
-    page = context.pages[0] if context.pages else context.new_page()
-    return pw, context, page
+def launch_context(headless=False, profile_dir=None):
+    return browser_profile.launch_context(headless, profile_dir or BROWSER_DATA_DIR)
 
 
 def check_login(page: Page) -> bool:
@@ -120,35 +79,6 @@ def _logged_in_now(page: Page) -> bool:
 
 
 
-def read_identity(page: Page) -> dict:
-    """读取当前登录的抖音账号身份（昵称）。"""
-    nickname = {"value": ""}
-
-    def on_response(response):
-        try:
-            if "/creator/pc/user/info" not in response.url:
-                return
-            payload = response.json()
-        except Exception:
-            return
-        user = (payload or {}).get("user_info") or (payload or {}).get("user") or {}
-        name = user.get("nickname") or user.get("name") or ""
-        if name:
-            nickname["value"] = str(name)
-
-    page.on("response", on_response)
-    try:
-        page.goto(MANAGE_URL, wait_until="domcontentloaded")
-        for _ in range(10):
-            time.sleep(2)
-            if nickname["value"]:
-                break
-    except Exception:
-        pass
-
-    return {"nickname": nickname["value"]}
-
-
 def ensure_login(page: Page, timeout_seconds: int = 300, on_wait=None, should_abort=None):
     """确保登录，没登录就停在该页等用户扫码（不再反复跳转刷新）。
 
@@ -195,6 +125,7 @@ def upload_video(page: Page, video_path: str):
 
     # 找文件上传 input（抖音上传页一般有 input[type=file]）
     file_input = page.locator("input[type='file']").first
+    verify_upload_page(page, UPLOAD_URL)
     file_input.set_input_files(video_path)
     print("   已选择文件，等待上传处理...")
 
@@ -765,28 +696,7 @@ def run(video_path: str, title: str, description: str = "", tags: list = None, p
     pw, context, page = launch_context(headless=False, profile_dir=profile_dir)
     try:
         ensure_login(page, login_timeout, on_qr_wait, should_abort)
-        if on_login:
-            # 临时发布：必须真的读到账号昵称才算登录成功。
-            # 平台登录页有时也带「内容管理」等字样，check_login 可能误判；
-            # 这里再等一轮，直到读到昵称或超时，避免对着登录页填表。
-            label = ""
-            waited = 0
-            while True:
-                try:
-                    identity = read_identity(page)
-                    label = str((identity or {}).get("nickname") or "").strip()
-                except Exception as exc:  # noqa: BLE001
-                    print(f"   读取账号昵称失败: {exc}")
-                if label:
-                    break
-                if waited >= login_timeout:
-                    raise RuntimeError("登录未完成：没读到账号昵称，请重新扫码后再试")
-                if should_abort and should_abort():
-                    raise RuntimeError("用户已取消")
-                time.sleep(5)
-                waited += 5
-                print(f"   等待扫码确认... ({waited}/{login_timeout}s)")
-            on_login(label)
+        check_before_upload(page, read_identity, on_login, should_abort)
         upload_video(page, video_path)
         fill_title(page, title, description, tags)
         set_cover_default(page)
@@ -835,16 +745,3 @@ def run(video_path: str, title: str, description: str = "", tags: list = None, p
             pw.stop()
         except Exception:
             pass
-
-
-if __name__ == "__main__":
-    # 测试用：python -m publish.douyin
-    # 实际调用：from publish.douyin import run
-    video = r"D:\工作\客户成功资料\良策内部项目\吕总IP\成品数字人\测试视频.mp4"
-    run(
-        video_path=video,
-        title="自动化程序测试-请忽略",
-        description="这是本地自动发布程序的第一次测试",
-        tags=["AI出海", "自动化测试"],
-        private=True,
-    )

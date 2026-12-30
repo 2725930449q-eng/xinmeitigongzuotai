@@ -1,8 +1,8 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import * as fs from 'node:fs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
+
 
 import {
   agentRoot,
@@ -28,24 +28,6 @@ export interface AgentStatus {
   pid?: number;
   /** running=false 时说明原因，前端直接展示，不要静默吞掉 */
   error?: string;
-}
-
-function readPid(pidFile: string): number | undefined {
-  try {
-    const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-    return Number.isFinite(pid) && pid > 0 ? pid : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 export function getAgentStatus(): AgentStatus {
@@ -113,6 +95,8 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
         },
       },
     );
+    child.once('error', (e) => logLoginFailure(`窗口启动失败：${e.name}`));
+    child.once('exit', (code) => { if (code) logLoginFailure(`账号窗口已退出：${code}`); });
     child.unref();
     return { running: true, pid: child.pid };
   } catch (error) {
@@ -123,33 +107,45 @@ export function startAccountLogin(accountId: string, platform: string): AgentSta
 }
 
 
-/** 判断 Chromium 单实例锁归属：none / active / stale */
-export function profileLockState(profileDir: string): 'none' | 'active' | 'stale' {
-  const lock = join(profileDir, 'SingletonLock');
-  let raw = '';
-  try {
-    const stat = fs.lstatSync(lock);
-    if (stat.isSymbolicLink()) raw = fs.readlinkSync(lock);
-    else raw = fs.readFileSync(lock, 'utf8').trim();
-  } catch {
-    return 'none';
-  }
-  const match = /^(.*)-(\d+)$/.exec(raw);
-  if (!match) return 'stale';
-  const [, host, pidText] = match;
-  if (host && host !== hostname()) return 'stale';
-  return isAlive(Number(pidText)) ? 'active' : 'stale';
-}
+export type LoginProbe = {
+  status: 'logged_in' | 'pending_qr' | 'unknown' | 'busy' | 'cleared' | 'available';
+  remark: string;
+  inconclusive?: boolean;
+};
 
-/** 清理失效锁文件（只删 Chromium 锁，不动 Cookie/登录数据） */
-export function clearProfileLocks(profileDir: string): void {
-  for (const name of ['SingletonLock', 'SingletonCookie', 'SingletonSocket', 'lockfile']) {
-    try {
-      fs.rmSync(join(profileDir, name), { force: true });
-    } catch {
-      // 清理失败交给 Python 再试
-    }
-  }
+export function probeLogin(id: string, platform: string, expected: string, clear: boolean | 'check' = false): Promise<LoginProbe> {
+  const root = agentRoot();
+  const python = resolveAgentPython().path;
+  const failed = (remark: string): LoginProbe => ({ status: 'unknown', remark, inconclusive: true });
+  if (!python) return Promise.resolve(failed('未找到代理 Python，请运行环境自检'));
+  return new Promise((resolve) => {
+    const args = ['-B', 'refresh_login.py', id, platform];
+    if (clear === 'check') args.push('--check-only');
+    else if (clear) args.push('--clear');
+    const proc = execFile(python, args, {
+      cwd: root, windowsHide: true, timeout: 90000, maxBuffer: 256 * 1024, encoding: 'utf8',
+      env: { ...process.env, ...browsersEnv(), PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' },
+    }, (error, stdout, stderr) => {
+      if (error) {
+        // Only expose the exception class, not paths, remote responses or credentials.
+        const kind = stderr.trim().split(/\r?\n/).pop()?.match(/^[\w.]+(?:Error|Exception)\b/)?.[0];
+        resolve(failed(error.killed ? '后台检测超时，请关闭后台窗口后重试' : `代理启动或运行失败：${kind || error.code || '请检查环境'}`));
+        return;
+      }
+      try {
+        const result = JSON.parse(stdout);
+        const valid = clear === 'check' ? ['available', 'busy', 'unknown'] : clear ? ['cleared', 'busy', 'unknown'] : ['logged_in', 'pending_qr', 'unknown', 'busy'];
+        if (valid.includes(result.status) && typeof result.remark === 'string' && result.remark.length <= 500
+            && (result.inconclusive === undefined || typeof result.inconclusive === 'boolean')) {
+          resolve(result);
+          return;
+        }
+      } catch { /* malformed response: keep the previous detection */ }
+      resolve(failed('检测结果无法解析，已保留上次状态'));
+    });
+    proc.stdin?.on('error', () => { /* execFile callback reports startup failure */ });
+    proc.stdin?.end(JSON.stringify({ expected }));
+  });
 }
 
 /**
@@ -174,17 +170,6 @@ export function openAccountDashboard(accountId: string, platform: string): Agent
 
   // 与 local_agent.py 的 _profile_dir 保持一致：视频号内部平台名是 sph
   const internalPlatform = platform === 'shipinhao' ? 'sph' : 'douyin';
-  const safeAccount = accountId.replace(/[/\\]/g, '_');
-  const profileDir = join(root, 'browser_profiles', safeAccount, internalPlatform);
-  const lockState = profileLockState(profileDir);
-  if (lockState === 'active') {
-    return {
-      running: false,
-      error: '该账号的后台窗口或发布任务正在使用浏览器配置，请先关闭已打开的窗口或等待任务完成后再试。',
-    };
-  }
-  if (lockState === 'stale') clearProfileLocks(profileDir);
-
   const tmpDir = join(root, 'logs', 'tmp');
   try {
     mkdirSync(tmpDir, { recursive: true });
@@ -220,6 +205,8 @@ export function openAccountDashboard(accountId: string, platform: string): Agent
         },
       },
     );
+    child.once('error', (e) => logLoginFailure(`窗口启动失败：${e.name}`));
+    child.once('exit', (code) => { if (code) logLoginFailure(`账号窗口已退出：${code}`); });
     child.unref();
     return { running: true, pid: child.pid };
   } catch (error) {

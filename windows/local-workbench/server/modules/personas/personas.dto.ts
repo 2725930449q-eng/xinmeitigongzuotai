@@ -87,6 +87,11 @@ export class BindPersonaAccountsDto {
   @IsArray()
   @IsUUID('4', { each: true })
   accountIds!: string[];
+
+  /** 可选：把某个已选账号设为主要出镜人物（该账号下本人物志设为主要） */
+  @IsOptional()
+  @IsUUID()
+  primaryAccountId?: string | null;
 }
 
 /** 事件可公开度调整 */

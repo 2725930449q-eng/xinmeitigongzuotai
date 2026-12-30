@@ -1,10 +1,10 @@
 ﻿# 良策新媒体工作台 · 写入本机 AI 配置
 # 用法：
 #   powershell -ExecutionPolicy Bypass -File scripts-win\configure-ai.ps1 -ApiKey "sk-xxx"
-#   powershell -ExecutionPolicy Bypass -File scripts-win\configure-ai.ps1 -ApiKey "sk-xxx" -Model deepseek-chat -BaseUrl https://api.deepseek.com
+#   powershell -ExecutionPolicy Bypass -File scripts-win\configure-ai.ps1 -ApiKey "sk-xxx" -Model deepseek-flash -BaseUrl https://api.deepseek.com
 param(
   [Parameter(Mandatory = $true)][string]$ApiKey,
-  [string]$Model = "deepseek-chat",
+  [string]$Model = "deepseek-flash",
   [string]$BaseUrl = "https://api.deepseek.com"
 )
 

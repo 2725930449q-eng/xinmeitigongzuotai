@@ -111,6 +111,14 @@ export async function getLoginMatrix(): Promise<LoginMatrixItem[]> {
   return res.data.items ?? [];
 }
 
+export type LoginRefreshStatus = 'logged_in' | 'unknown' | 'pending_qr' | 'busy';
+export async function refreshLogin(body: { accountId: string; platform: string }): Promise<{
+  status: LoginRefreshStatus; remark: string; inconclusive?: boolean;
+}> {
+  const res = await axiosForBackend.post('/api/publish-task-queue/login-refresh', body, { timeout: 100000 });
+  return res.data;
+}
+
 export async function startLoginSession(body: {
   accountId: string;
   platform: string;
@@ -119,8 +127,7 @@ export async function startLoginSession(body: {
   return res.data;
 }
 
-/** 打开该账号对应平台的后台窗口（抖音创作者中心 / 视频号助手） */
-export async function openAccountDashboard(body: {
+export async function openDashboardSession(body: {
   accountId: string;
   platform: string;
 }): Promise<{ running: boolean; pid?: number; error?: string }> {
@@ -150,10 +157,11 @@ export async function getAgentEnv(): Promise<AgentEnvInfo> {
 export async function clearLoginSession(body: {
   accountId: string;
   platform: string;
-}): Promise<{ cleared: boolean }> {
+}): Promise<{ cleared: boolean; remark?: string }> {
   const res = await axiosForBackend.post(
     '/api/publish-task-queue/login-session/clear',
     body,
+    { timeout: 100000 },
   );
   return res.data;
 }
