@@ -70,7 +70,7 @@ const TEMPLATES: Record<string, Omit<Draft, 'id' | 'hasApiKey'>> = {
     protocol: 'chat',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
-    model: 'deepseek-chat',
+    model: 'deepseek-flash',
     apiKey: '',
   },
   gemini: {
@@ -391,7 +391,7 @@ export default function AiSettingsPage() {
                       value={draft.model}
                       maxLength={150}
                       onChange={(e) => updateDraft(index, { model: e.target.value })}
-                      placeholder="deepseek-chat / gemini-2.5-flash"
+                      placeholder="deepseek-flash / gemini-2.5-flash"
                     />
                   </div>
                   <div className="space-y-1.5">

@@ -345,7 +345,7 @@ const MethodologyPage = () => {
                   <Input
                     value={editor.name}
                     onChange={(event) => setEditor({ ...editor, name: event.target.value })}
-                    placeholder="例如：吕胜科跨境录 · 账号方法论"
+                    placeholder="例如：示例讲师跨境录 · 账号方法论"
                   />
                 </div>
               </div>

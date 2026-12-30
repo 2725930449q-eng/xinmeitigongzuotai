@@ -195,7 +195,7 @@ const PersonasPage = () => {
                 id="persona-role"
                 value={role}
                 onChange={(event) => setRole(event.target.value)}
-                placeholder="例如：良策科技 创始人"
+                placeholder="例如：示例企业 创始人"
               />
             </div>
             <div className="space-y-2">

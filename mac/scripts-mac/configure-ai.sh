@@ -3,11 +3,11 @@
 #
 # 用法：
 #   bash scripts-mac/configure-ai.sh sk-xxxx
-#   bash scripts-mac/configure-ai.sh sk-xxxx deepseek-chat https://api.deepseek.com
+#   bash scripts-mac/configure-ai.sh sk-xxxx deepseek-flash https://api.deepseek.com
 set -euo pipefail
 
 KEY="${1:-}"
-MODEL="${2:-deepseek-chat}"
+MODEL="${2:-deepseek-flash}"
 BASE="${3:-https://api.deepseek.com}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

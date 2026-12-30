@@ -18,7 +18,20 @@ const protocol = require('../dist/server/ai/protocol');
     process.chdir(dir);
     process.env.DEEPSEEK_API_KEY = '';
     process.env.DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+    delete process.env.DEEPSEEK_MODEL;
+    const flash = new AiSettingsService();
+    assert.equal(flash.current().model, 'deepseek-flash');
+    const flashProbe = flash.buildProbeRequest(flash.current());
+    assert.equal(flashProbe.body.model, 'deepseek-flash');
+    assert.equal(flashProbe.body.thinking.type, 'disabled');
+    const chat = runtime.buildChatRequest(flash.current(), [], { stream: true, relaxed: true });
+    assert.deepEqual(chat.body.thinking, flashProbe.body.thinking);
+    assert.equal(runtime.buildChatRequest({ ...flash.current(), baseUrl: 'https://relay.example/v1' }, [], { stream: false }).body.thinking, undefined);
     process.env.DEEPSEEK_MODEL = 'deepseek-chat';
+    assert.equal(new AiSettingsService().current().model, 'deepseek-flash');
+    process.env.DEEPSEEK_BASE_URL = 'https://api.deepseek.com.example/v1';
+    assert.equal(new AiSettingsService().current().model, 'deepseek-chat');
+    process.env.DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 
     // ---------- 1. 初始状态与校验 ----------
     const service = new AiSettingsService();
@@ -69,6 +82,24 @@ const protocol = require('../dist/server/ai/protocol');
     assert.equal((geminiReq.body.contents)[0].parts[0].text, 'hello');
     assert.equal(service.protocolOf({ id: 'old', label: 'old', baseUrl: 'https://api.openai.com/v1', model: 'gpt-5', apiKey: 'x' }), 'responses');
     const previousProtocolConfig = JSON.parse(fs.readFileSync(service.file, 'utf8'));
+    const official = 'https://api.deepseek.com/v1';
+    const legacy = { id: 'ds', label: 'DS', baseUrl: official, model: 'deepseek-chat', apiKey: secret };
+    fs.writeFileSync(service.file, JSON.stringify({ version: 1, ...legacy }));
+    assert.equal(new AiSettingsService().current().model, 'deepseek-flash');
+    const saved = JSON.stringify({ version: 2, activeId: 'ds', providers: [legacy,
+      { ...legacy, id: 'relay', baseUrl: 'https://relay.example' },
+      { ...legacy, id: 'pro', model: 'deepseek-v4-pro' }], probes: { ds: { note: 'old' } } });
+    fs.writeFileSync(service.file, saved);
+    const upgraded = new AiSettingsService();
+    assert.deepEqual(upgraded.status().providers.map(p => p.model), ['deepseek-flash', 'deepseek-chat', 'deepseek-v4-pro']);
+    assert.equal(upgraded.status().active.probe, null);
+    assert.equal(fs.readFileSync(service.file, 'utf8'), saved);
+    assert.equal(upgraded.resolveTestTarget({ providerId: 'ds', model: 'deepseek-chat' }).model, 'deepseek-flash');
+    upgraded.save({ model: 'deepseek-reasoner' });
+    assert.equal(upgraded.current().model, 'deepseek-flash');
+    upgraded.save({ providers: [{ ...legacy, apiKey: '' }] });
+    assert.equal(upgraded.current().apiKey, secret);
+    assert.equal(JSON.parse(fs.readFileSync(service.file, 'utf8')).providers[0].model, 'deepseek-flash');
     fs.writeFileSync(service.file, JSON.stringify({ version: 1, baseUrl: 'https://api.openai.com/v1', model: 'gpt-5', apiKey: 'legacy-key' }));
     const migratedLegacy = new AiSettingsService();
     assert.equal(migratedLegacy.current().model, 'gpt-5');
@@ -86,6 +117,10 @@ const protocol = require('../dist/server/ai/protocol');
         status: 200,
       });
     };
+    const summary = await upgraded.test({ providerId: 'ds', unified: true, confirmed: true });
+    assert.deepEqual(summary.sections.map(s => s.ok), [true, null, null]);
+    assert.equal(JSON.parse(observed.options.body).model, 'deepseek-flash');
+    assert.equal(JSON.parse(observed.options.body).thinking.type, 'disabled');
     assert.equal((await service.test({})).ok, true);
     assert.equal(observed.options.headers.Authorization, `Bearer ${secret}`);
     assert.equal(observed.options.redirect, 'error');

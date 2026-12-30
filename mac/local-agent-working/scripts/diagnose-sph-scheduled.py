@@ -8,8 +8,8 @@ sys.path.insert(0, str(ROOT))
 
 from publish import sph  # noqa: E402
 
-ACCOUNT_ID = "5dc1f378-7be6-46c7-b71b-d9fceeb7b7ca"  # 多发货跨境物流
-VIDEO = ROOT.parent / "local-workbench" / "data" / "uploads" / "videos" / "36f98e2b-606f-4f09-bb72-f4ec500cd507.mp4"
+ACCOUNT_ID = "demo-only-account"  # 公开示例，不关联真实账号
+VIDEO = ROOT.parent / "local-workbench" / "data" / "uploads" / "videos" / "demo.mp4"
 TITLE = "吕总大白话：工厂做AI出海，先做小闭环还是大平台"
 TAGS = ["工厂AI", "AI出海", "小闭环"]
 SCHEDULE = "2026-11-21 12:00"

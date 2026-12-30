@@ -6,7 +6,7 @@
 # 用法：
 #   bash scripts-mac/deploy.sh
 #   DEEPSEEK_API_KEY=sk-xxx bash scripts-mac/deploy.sh      # 顺带写入 AI 密钥
-#   DEEPSEEK_MODEL=deepseek-chat DEEPSEEK_API_KEY=... bash scripts-mac/deploy.sh
+#   DEEPSEEK_MODEL=deepseek-flash DEEPSEEK_API_KEY=... bash scripts-mac/deploy.sh
 #
 set -euo pipefail
 
@@ -40,7 +40,7 @@ fi
 
 if [ -n "${DEEPSEEK_API_KEY:-}" ]; then
   say "写入 AI 密钥"
-  bash "$ROOT/scripts-mac/configure-ai.sh" "$DEEPSEEK_API_KEY" "${DEEPSEEK_MODEL:-deepseek-chat}"
+  bash "$ROOT/scripts-mac/configure-ai.sh" "$DEEPSEEK_API_KEY" "${DEEPSEEK_MODEL:-deepseek-flash}"
 fi
 
 say "3/4 启动服务"

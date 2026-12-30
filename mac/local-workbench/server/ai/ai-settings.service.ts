@@ -14,7 +14,7 @@ import {
   type ThinkingMode,
   resolveThinkingParams,
 } from './protocol';
-import { buildRuntimeRequest, extractNonStreamResponse, searchEvidence, type RuntimeTarget } from './provider-runtime';
+import { buildRuntimeRequest, extractNonStreamResponse, flashChatDefaults, searchEvidence, type RuntimeTarget } from './provider-runtime';
 import { audioTarget, nativeAudio } from './audio-job';
 
 /** 单个大模型服务商（协议：chat=OpenAI Chat Completions 兼容 / responses=OpenAI Responses / gemini=Gemini 原生） */
@@ -51,7 +51,16 @@ interface Store {
 
 const MAX_PROVIDERS = 10;
 const DEFAULT_BASE = 'https://api.deepseek.com';
-const DEFAULT_MODEL = 'deepseek-chat';
+const DEFAULT_MODEL = 'deepseek-flash';
+
+// 只兼容官方已停用的精确别名。中转站可能仍以它们作为路由名。
+function effectiveModel(baseUrl: string, model: string): string {
+  if (!['deepseek-chat', 'deepseek-reasoner'].includes(model.trim())) return model;
+  try {
+    if (new URL(baseUrl).origin === DEFAULT_BASE) return DEFAULT_MODEL;
+  } catch { /* 无效地址交给原有配置校验，不改用户数据。 */ }
+  return model;
+}
 const KEY_HINT_SAVED = '已保存（不显示密钥）';
 const KEY_HINT_EMPTY = '未配置';
 
@@ -67,9 +76,10 @@ export class AiSettingsService {
   // ============ 读取 / 迁移 ============
 
   private envDefaults(): { baseUrl: string; model: string; apiKey: string } {
+    const baseUrl = (process.env.DEEPSEEK_BASE_URL || DEFAULT_BASE).replace(/\/+$/, '');
     return {
-      baseUrl: (process.env.DEEPSEEK_BASE_URL || DEFAULT_BASE).replace(/\/+$/, ''),
-      model: process.env.DEEPSEEK_MODEL || DEFAULT_MODEL,
+      baseUrl,
+      model: effectiveModel(baseUrl, process.env.DEEPSEEK_MODEL || DEFAULT_MODEL),
       apiKey: process.env.DEEPSEEK_API_KEY ?? '',
     };
   }
@@ -103,7 +113,7 @@ export class AiSettingsService {
     // 旧版只有对话密钥，不推断独立工具已授权。
     if (data.version !== 2) {
       const baseUrl = typeof data.baseUrl === 'string' && data.baseUrl ? data.baseUrl : env.baseUrl;
-      const model = typeof data.model === 'string' && data.model ? data.model : env.model;
+      const model = effectiveModel(baseUrl, typeof data.model === 'string' && data.model ? data.model : env.model);
       const apiKey = typeof data.apiKey === 'string' ? data.apiKey : env.apiKey;
       return {
         version: 2,
@@ -115,13 +125,17 @@ export class AiSettingsService {
 
     // v2：容错解析，字段缺失时用默认值兜底；protocol 缺省时按地址/模型推断（旧数据兼容）
     const providersRaw = Array.isArray(data.providers) ? data.providers : [];
+    const migrated = new Set<string>();
     const providers: ProviderConfig[] = providersRaw
       .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
       .map((item, index) => {
         const baseUrl = typeof item.baseUrl === 'string' && item.baseUrl ? item.baseUrl : env.baseUrl;
-        const model = typeof item.model === 'string' && item.model ? item.model : env.model;
+        const original = typeof item.model === 'string' && item.model ? item.model : env.model;
+        const model = effectiveModel(baseUrl, original);
+        const id = typeof item.id === 'string' && item.id ? item.id : `provider-${index + 1}`;
+        if (model !== original) migrated.add(id);
         const cfg: ProviderConfig = {
-          id: typeof item.id === 'string' && item.id ? item.id : `provider-${index + 1}`,
+          id,
           label: typeof item.label === 'string' && item.label ? item.label : `服务商 ${index + 1}`,
           baseUrl,
           model,
@@ -150,6 +164,11 @@ export class AiSettingsService {
     const probes = (data.probes && typeof data.probes === 'object' && !Array.isArray(data.probes) ? data.probes : undefined) as Store['probes'];
     const capabilityChecks = (data.capabilityChecks && typeof data.capabilityChecks === 'object' && !Array.isArray(data.capabilityChecks) ? data.capabilityChecks : undefined) as Store['capabilityChecks'];
 
+    // 不把旧模型的连接记录展示为新模型已验证。只更新内存，保存设置时再落盘。
+    for (const id of migrated) {
+      if (probes) delete probes[id];
+      if (capabilityChecks) delete capabilityChecks[id];
+    }
     return { version: 2, activeId, providers, tools, ...(probes ? { probes } : {}), ...(capabilityChecks ? { capabilityChecks } : {}) };
   }
 
@@ -457,9 +476,9 @@ export class AiSettingsService {
       const id = existing?.id ?? (item.id?.trim() || `provider-${randomUUID().slice(0, 8)}`);
       if (seen.has(id)) throw new BadRequestException('服务商 id 重复');
       seen.add(id);
-      const model = this.sanitizeModel(item.model, existing?.model);
       const protocol = this.sanitizeProtocol(item.protocol) ?? existing?.protocol;
       const baseUrl = this.sanitizeBaseUrl(item.baseUrl, existing?.baseUrl, protocol);
+      const model = effectiveModel(baseUrl, this.sanitizeModel(item.model, existing?.model));
       const incomingKey = this.sanitizeApiKey(item.apiKey);
       if (
         existing &&
@@ -498,7 +517,7 @@ export class AiSettingsService {
       return {
         ...item,
         baseUrl,
-        model: this.sanitizeModel(body.model, item.model),
+        model: effectiveModel(baseUrl, this.sanitizeModel(body.model, item.model)),
         apiKey: apiKey || item.apiKey,
       };
     });
@@ -540,6 +559,7 @@ export class AiSettingsService {
       headers: { Authorization: `Bearer ${target.apiKey}`, 'Content-Type': 'application/json' },
       body: {
         model: target.model,
+        ...flashChatDefaults(base, target.model),
         messages: [{ role: 'user', content: prompt }],
         ...(/^gpt-5|^o[134]/.test(target.model) ? { max_completion_tokens: 256 } : { max_tokens: 32 }),
         stream: false,
@@ -820,7 +840,7 @@ export class AiSettingsService {
       const baseUrl = this.sanitizeBaseUrl(body.baseUrl, provider.baseUrl, protocol);
       return {
         baseUrl,
-        model: this.sanitizeModel(body.model, provider.model),
+        model: effectiveModel(baseUrl, this.sanitizeModel(body.model, provider.model)),
         apiKey: this.sanitizeApiKey(body.apiKey) || (new URL(baseUrl).origin === new URL(provider.baseUrl).origin ? provider.apiKey : ''),
         protocol,
       };
@@ -828,7 +848,7 @@ export class AiSettingsService {
 
     const protocol = this.sanitizeProtocol(body.protocol) ?? this.protocolOf(active);
     const baseUrl = this.sanitizeBaseUrl(body.baseUrl, active.baseUrl, protocol);
-    const model = this.sanitizeModel(body.model, active.model);
+    const model = effectiveModel(baseUrl, this.sanitizeModel(body.model, active.model));
     let apiKey = this.sanitizeApiKey(body.apiKey);
     if (!apiKey) {
       // 未填新密钥时：仅当测试地址与某个已保存服务商同源时才沿用该服务商的密钥，避免把旧密钥发往新主机

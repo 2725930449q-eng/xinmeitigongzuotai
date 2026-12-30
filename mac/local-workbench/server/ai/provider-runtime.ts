@@ -11,6 +11,14 @@
  */
 import type { ProviderProtocol } from './protocol';
 
+// 旧 Chat 模板是非思考对话。Flash 默认开启思考，与本版的工具消息历史格式不兼容。
+export function flashChatDefaults(baseUrl: string, model: string) {
+  if (model === 'deepseek-flash' && new URL(baseUrl).origin === 'https://api.deepseek.com') {
+    return { thinking: { type: 'disabled' } };
+  }
+  return {};
+}
+
 export type RuntimeProtocol = ProviderProtocol;
 
 export interface RuntimeTarget {
@@ -169,6 +177,7 @@ export function buildChatRequest(
 ): RuntimeRequest {
   const body: Record<string, unknown> = {
     model: target.model,
+    ...flashChatDefaults(target.baseUrl, target.model),
     messages,
     stream: options.stream,
   };

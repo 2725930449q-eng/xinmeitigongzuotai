@@ -13,7 +13,7 @@
  * - webSearchNative：原生联网能力由协议适配与具体线路专项检测共同决定；未检测的第三方线路保持未知/关闭。
  * - vision：图片理解（按模型名判断：gpt-4o/gpt-4.1/gpt-5/o4、gemini 全系、deepseek-vl 等；中转可用性无法确认）
  * - asrNative：原生语音转写（OpenAI 官方 whisper-1/gpt-4o-transcribe/gpt-4o-mini-transcribe 走 /v1/audio/transcriptions；Gemini 原生支持音频输入理解但返回的是模型回答，仅在官方主域名时启用为「音频理解转写」）
- * - reasoning：原生推理/思考强度参数（OpenAI Responses 的 reasoning.effort；Chat 的 reasoning_effort/thinking；Gemini 原生 thinkingConfig；DeepSeek deepseek-reasoner 原生思考）
+ * - reasoning：原生推理/思考强度参数（OpenAI Responses 的 reasoning.effort；Chat 的 reasoning_effort/thinking；Gemini 原生 thinkingConfig；DeepSeek 官方线路不声明已适配分档思考）
  * - usage：流式最后返回 token 用量（OpenAI stream_options.include_usage；Gemini 流式 usageMetadata；DeepSeek 流式默认带 usage）
  * - jsonMode：response_format json_object / Gemini responseMimeType
  */

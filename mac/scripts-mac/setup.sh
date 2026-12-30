@@ -170,7 +170,7 @@ ensure_env "LOCAL_PUBLIC_BASE_URL" "http://127.0.0.1:3000"
 ensure_env "VITE_LOCAL_MODE" "true"
 ensure_env "VITE_LOCAL_USER_NAME" "运营者"
 ensure_env "VITE_API_TIMEOUT_MS" "120000"
-ensure_env "DEEPSEEK_MODEL" "deepseek-chat"
+ensure_env "DEEPSEEK_MODEL" "deepseek-flash"
 ensure_env "DEEPSEEK_BASE_URL" "https://api.deepseek.com"
 
 say "4/5 安装依赖并构建"

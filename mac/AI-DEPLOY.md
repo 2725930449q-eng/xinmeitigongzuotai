@@ -74,7 +74,7 @@ bash scripts-mac/deploy.sh
 方式 A（推荐，命令行写入）：
 
 ```bash
-bash scripts-mac/configure-ai.sh sk-用户提供的key deepseek-chat
+bash scripts-mac/configure-ai.sh sk-用户提供的key deepseek-flash
 bash scripts-mac/stop-all.sh && bash scripts-mac/start-all.sh
 ```
 
@@ -83,7 +83,7 @@ bash scripts-mac/stop-all.sh && bash scripts-mac/start-all.sh
 ```text
 打开 http://127.0.0.1:8080 → 设置 → AI 接口配置 →
 API 基础地址 https://api.deepseek.com
-模型名称     deepseek-chat
+模型名称     deepseek-flash
 API Key     粘贴
 点「保存配置」，再点「测试连接」
 ```

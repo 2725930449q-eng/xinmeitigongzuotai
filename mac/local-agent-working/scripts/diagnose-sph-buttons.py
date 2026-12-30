@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT))
 
 from publish import sph  # noqa: E402
 
-ACCOUNT_ID = "5dc1f378-7be6-46c7-b71b-d9fceeb7b7ca"  # 多发货跨境物流
-VIDEO = ROOT.parent / "local-workbench" / "data" / "uploads" / "videos" / "f0e565f0-59b8-4c41-bd3f-437f5a247af9.mp4"
+ACCOUNT_ID = "demo-only-account"  # 公开示例，不关联真实账号
+VIDEO = ROOT.parent / "local-workbench" / "data" / "uploads" / "videos" / "demo.mp4"
 TITLE = "2026跨境物流三个关键词：合规、近岸、多渠道"
 TAGS = ["跨境物流", "合规经营", "近岸外包", "多渠道布局", "2026趋势"]
 

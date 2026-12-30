@@ -7,12 +7,8 @@ const postgres = require('postgres');
 
 const DRY = process.argv.includes('--dry');
 
-const TAGS = {
-  '5a0dd07c-e73c-45e7-b41f-525a4452bc6a': ['海外仓', '工厂出海', '跨境物流', '履约能力', '跨境电商'],
-  '88097096-5ccd-4f09-bd0e-9b17c2c765c7': ['跨境物流', '合规经营', '近岸外包', '多渠道布局', '2026趋势'],
-  '44e72d66-e242-4874-af53-d879abdb1706': ['跨境物流', '服务商选择', '老板视角', '物流能力', '避坑指南'],
-  'f09b0a11-711b-409b-b715-b4fb89dec1bf': ['跨境物流', '价格战', '行业竞争', '成本结构', '趋势判断'],
-};
+// 公开版不预置本机业务记录；需要迁移时先配置自己的脚本 ID 与标签。
+const TAGS = {};
 
 function buildContent(title, oldContent, tags) {
   // 正文 = 【口播逐字稿】标记之后的所有内容，原样保留
